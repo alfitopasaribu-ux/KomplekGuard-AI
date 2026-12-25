@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../notifications/notification_bell.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -324,7 +326,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ])),
       ]),
       actions: [
-        IconButton(
+        if (kIsWeb)
+          NotificationBell(
+            onAlert: (id) => _openScreen(AlertDetailScreen(alertId: id)),
+            onReports: _openAlertList,
+          )
+        else
+          IconButton(
             key: const ValueKey('dashboard-header-reports'),
             tooltip: 'Buka daftar laporan',
             onPressed: _openAlertList,

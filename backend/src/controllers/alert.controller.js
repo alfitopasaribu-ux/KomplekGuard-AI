@@ -1,3 +1,4 @@
+const { background, broadcast, statusType } = require('../notifications/delivery');
 const prisma = require('../config/database');
 const { sendSuccess, sendError } = require('../utils/response');
 const { findVerificationMap, verificationFor, residentAlertView, reviewIndicators } = require('../utils/guardianVerify');
@@ -202,6 +203,7 @@ const createAlert = async (req, res) => {
       },
     });
 
+    background(() => broadcast(prisma, alert, 'ALERT_NEW'));
     return sendSuccess(res, 'Alert berhasil dibuat', {
       ...alert, verificationStatus: 'BELUM_DIVERIFIKASI',
       verifiedAt: null, locationApproximate: false,
@@ -291,6 +293,9 @@ const updateAlertStatus = async (req, res) => {
       },
     });
 
+    if (alert.status !== updated.status) {
+      background(() => broadcast(prisma, updated, statusType[updated.status]));
+    }
     const checks = await findVerificationMap(prisma, [updated.id]);
     return sendSuccess(res, 'Status alert berhasil diperbarui', residentAlertView(updated, req.user, verificationFor(updated.id, checks)));
   } catch (e) {

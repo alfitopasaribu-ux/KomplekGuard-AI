@@ -1,5 +1,6 @@
 const { PrismaClient } = require("@prisma/client");
 
+const { background, deliver } = require('../notifications/delivery');
 const prisma = new PrismaClient();
 const { isSensitiveAlert, STAFF_ROLES, findVerificationMap, verificationFor } = require('../utils/guardianVerify');
 
@@ -70,16 +71,19 @@ exports.respondToAlert = async (req, res) => {
     });
 
     if (alert.userId !== userId) {
-      await prisma.notification.create({
-        data: {
-          userId: alert.userId,
-          alertId: id,
-          title: "Ada warga merespons alert kamu",
-          message: `${responder?.name || "Seorang warga"} merespons alert "${
-            alert.title
-          }" dengan status ${responseStatus.replaceAll("_", " ")}.`,
-          type: "ALERT_RESPONSE",
-        },
+      background(async () => {
+        const notification = await prisma.notification.create({
+          data: {
+            userId: alert.userId,
+            alertId: id,
+            title: "Ada warga merespons alert kamu",
+            message: `${responder?.name || "Seorang warga"} merespons alert "${
+              alert.title
+            }" dengan status ${responseStatus.replaceAll("_", " ")}.`,
+            type: "ALERT_RESPONSE",
+          },
+        });
+        await deliver(prisma, [notification]);
       });
     }
 

@@ -62,6 +62,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/emergency-contacts', emergencyContactRoutes);
 app.use('/api/safety-ai', safetyAiRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/notifications', require('./src/notifications/routes'));
 
 app.use(errorMiddleware);
 

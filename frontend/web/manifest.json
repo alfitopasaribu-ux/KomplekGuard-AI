@@ -1,11 +1,11 @@
 {
-    "name": "frontend",
-    "short_name": "frontend",
+    "name": "KomplekGuard AI",
+    "short_name": "KomplekGuard AI",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Laporan dan informasi keamanan lingkungan.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

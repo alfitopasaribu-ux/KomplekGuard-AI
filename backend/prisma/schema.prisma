@@ -29,6 +29,7 @@ model User {
   responses       AlertResponse[]
   alertUpdates    AlertUpdate[]
   notifications   Notification[]
+  pushSubscriptions PushSubscription[]
   neighborhood    Neighborhood?     @relation(fields: [neighborhoodId], references: [id])
   VoiceAlertDraft VoiceAlertDraft[]
 
@@ -154,6 +155,18 @@ model AIIncidentSummary {
   alert             Alert     @relation(fields: [alertId], references: [id], onDelete: Cascade)
 
   @@index([alertId])
+}
+
+model PushSubscription {
+  endpoint  String   @id
+  userId    String
+  surface   String
+  p256dh    String
+  auth      String
+  updatedAt DateTime @default(now()) @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Notification {
