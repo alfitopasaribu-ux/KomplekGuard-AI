@@ -278,8 +278,12 @@ void main() {
           ProfileScreen(pickPhoto: (_, __) async => base64Decode('')));
       await _selectPhoto(tester);
       _expectPng(tester);
-      await v3Tap(tester, 'profile-save');
-      expect(jsonDecode(requests.last.body), isNot(contains('image')));
+      expect(find.byType(SnackBar), findsOneWidget);
+      // The validation SnackBar temporarily covers the bottom save button.
+      await v3Tap(tester, 'profile-save-top');
+      final write = requests.singleWhere((r) => r.method == 'PUT');
+      expect(jsonDecode(write.body), isNot(contains('image')));
+      _expectPng(tester);
     }, respond: (_) => _success(image: 'data:image/png;base64,$_png'));
   });
 
