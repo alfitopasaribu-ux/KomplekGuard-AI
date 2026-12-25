@@ -22,6 +22,22 @@ Map<String, dynamic> _profile({String name = 'Nadia Warga', String? image}) => {
 http.Response _success({String name = 'Nadia Warga', String? image}) =>
     v3Json({'success': true, 'data': _profile(name: name, image: image)});
 
+const _png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+    '+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+Future<void> _selectPhoto(WidgetTester tester) async {
+  await v3Tap(tester, 'profile-change-photo');
+  await v3Tap(tester, 'profile-photo-gallery');
+}
+
+void _expectPng(WidgetTester tester) {
+  final avatar = find.descendant(
+      of: find.byKey(const ValueKey('profile-photo')),
+      matching: find.byType(Image));
+  final provider = tester.widget<Image>(avatar).image as MemoryImage;
+  expect(provider.bytes, orderedEquals(base64Decode(_png)));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(v3SeedSession);
@@ -197,6 +213,74 @@ void main() {
       expect(requests, hasLength(1));
       expect(tester.takeException(), isNull);
     }, respond: (_) => _success());
+  });
+
+  testWidgets('a picked photo survives save, session reset and profile reload',
+      (tester) async {
+    String? stored;
+    await v3WithApi(tester, (requests) async {
+      await v3Pump(tester,
+          ProfileScreen(pickPhoto: (_, __) async => base64Decode(_png)));
+      await _selectPhoto(tester);
+      await v3Tap(tester, 'profile-save');
+      expect(stored, 'data:image/png;base64,$_png');
+      expect(find.byKey(const ValueKey('profile-saved')), findsOneWidget);
+      _expectPng(tester);
+      final prefs = await SharedPreferences.getInstance();
+      expect(jsonDecode(prefs.getString(AppConstants.userKey)!)['image'],
+          stored);
+
+      v3SeedSession();
+      await v3Pump(tester, const ProfileScreen());
+      expect(requests.last.method, 'GET');
+      _expectPng(tester);
+      await v3Tap(tester, 'profile-save');
+      expect(jsonDecode(requests.last.body), isNot(contains('image')));
+    }, respond: (request) {
+      if (request.method == 'PUT') {
+        final data = jsonDecode(request.body) as Map<String, dynamic>;
+        if (data.containsKey('image')) stored = data['image'] as String;
+      }
+      return _success(image: stored);
+    });
+  });
+
+  testWidgets('an unconfirmed photo stays pending and can be retried',
+      (tester) async {
+    var writes = 0;
+    await v3WithApi(tester, (requests) async {
+      await v3Pump(tester,
+          ProfileScreen(pickPhoto: (_, __) async => base64Decode(_png)));
+      await _selectPhoto(tester);
+      await v3Tap(tester, 'profile-save');
+      expect(find.byKey(const ValueKey('profile-saved')), findsNothing);
+      expect(find.byKey(const ValueKey('profile-save-error')), findsOneWidget);
+      _expectPng(tester);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+          jsonDecode(prefs.getString(AppConstants.userKey)!)['image'], isNull);
+      await v3Tap(tester, 'profile-save');
+      expect(writes, 2);
+      expect(find.byKey(const ValueKey('profile-saved')), findsOneWidget);
+      _expectPng(tester);
+    }, respond: (request) {
+      if (request.method != 'PUT') return _success();
+      writes++;
+      final image = jsonDecode(request.body)['image'] as String;
+      return _success(image: writes == 1 ? 'data:;base64,' : image);
+    });
+  });
+
+  testWidgets('empty photo selection does not overwrite an existing avatar',
+      (tester) async {
+    await v3WithApi(tester, (requests) async {
+      await v3Pump(tester,
+          ProfileScreen(pickPhoto: (_, __) async => base64Decode('')));
+      await _selectPhoto(tester);
+      _expectPng(tester);
+      await v3Tap(tester, 'profile-save');
+      expect(jsonDecode(requests.last.body), isNot(contains('image')));
+    }, respond: (_) => _success(image: 'data:image/png;base64,$_png'));
   });
 
   testWidgets('malformed avatar data never breaks the profile form',

@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -7,8 +9,59 @@ import '../../core/theme/nexus_guard_theme.dart';
 import '../../services/api_service.dart';
 import '../../services/auth_service.dart';
 
+const _maxPhotoBytes = 2500000;
+
+Future<Uint8List?> _pickPhotoBytes(
+    ImageSource source, CameraDevice camera) async {
+  final file = await ImagePicker().pickImage(
+    source: source,
+    preferredCameraDevice: camera,
+    imageQuality: 85,
+    maxWidth: 800,
+    maxHeight: 800,
+  );
+  if (file == null) return null;
+  final bytes = await file.readAsBytes();
+  if (!kIsWeb) {
+    return FlutterImageCompress.compressWithList(bytes,
+        minWidth: 400,
+        minHeight: 400,
+        quality: 75,
+        format: CompressFormat.jpeg);
+  }
+  // Web skips native JPEG compression. Check that the browser can decode it.
+  if (bytes.isNotEmpty && bytes.length <= _maxPhotoBytes) {
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
+      final frame = await codec.getNextFrame();
+      frame.image.dispose();
+    } finally {
+      codec.dispose();
+    }
+  }
+  return bytes;
+}
+
+String? _photoMimeType(Uint8List bytes) {
+  // The picker can re-encode a photo without changing the original filename.
+  if (bytes.length < 12) return null;
+  if (bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) {
+    return 'image/jpeg';
+  }
+  if (listEquals(bytes.sublist(0, 8), const [137, 80, 78, 71, 13, 10, 26, 10])) {
+    return 'image/png';
+  }
+  if (String.fromCharCodes(bytes, 0, 4) == 'RIFF' &&
+      String.fromCharCodes(bytes, 8, 12) == 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
+
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.pickPhoto = _pickPhotoBytes});
+
+  final Future<Uint8List?> Function(ImageSource, CameraDevice) pickPhoto;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -20,10 +73,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
-  final _picker = ImagePicker();
   Map<String, dynamic>? _user;
-  Uint8List? _imageBytes;
-  String? _imageUrl;
+  ImageProvider? _avatar;
+  String? _pendingPhoto;
   bool _loading = true;
   bool _saving = false;
   bool _picking = false;
@@ -50,8 +102,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _nameCtrl.text = profile['name']?.toString() ?? '';
     _phoneCtrl.text = profile['phone']?.toString() ?? '';
     _addressCtrl.text = profile['address']?.toString() ?? '';
-    _imageUrl = profile['image']?.toString();
-    _imageBytes = null;
+    _avatar = _imageProvider(profile['image']?.toString());
+    _pendingPhoto = null;
   }
 
   Future<void> _loadProfile() async {
@@ -110,7 +162,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _saveError = null;
     });
     try {
-      final image = _imageBytes == null ? _imageUrl : 'data:;base64,';
+      // Omit unchanged photos so text edits cannot overwrite a newer avatar.
+      final image = _pendingPhoto;
       final body = <String, dynamic>{
         'name': _nameCtrl.text.trim(),
         'phone': _phoneCtrl.text.trim(),
@@ -125,10 +178,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             'Profil belum berhasil disimpan. Silakan coba lagi.');
         return;
       }
-      final profile = <String, dynamic>{
-        ...?_user,
-        ...Map<String, dynamic>.from(response['data'] as Map),
-      };
+      final confirmed = Map<String, dynamic>.from(response['data'] as Map);
+      if (image != null && confirmed['image'] != image) {
+        if (!mounted) return;
+        setState(() => _saveError =
+            'Foto baru belum terkonfirmasi. Coba simpan kembali.');
+        return;
+      }
+      final profile = <String, dynamic>{...?_user, ...confirmed};
       String? cacheError;
       try {
         final token = await ApiService.getToken();
@@ -202,32 +259,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (_picking || _saving) return;
     setState(() => _picking = true);
     try {
-      final file = await _picker.pickImage(
-        source: source,
-        preferredCameraDevice: front ? CameraDevice.front : CameraDevice.rear,
-        imageQuality: 85,
-        maxWidth: 800,
-        maxHeight: 800,
+      final bytes = await widget.pickPhoto(
+        source,
+        front ? CameraDevice.front : CameraDevice.rear,
       );
-      if (file == null || !mounted) return;
-      Uint8List bytes = await file.readAsBytes();
-      if (!kIsWeb) {
-        bytes = await FlutterImageCompress.compressWithList(bytes,
-            minWidth: 400,
-            minHeight: 400,
-            quality: 75,
-            format: CompressFormat.jpeg);
-      }
-      if (!mounted) return;
-      if (bytes.isEmpty || bytes.length > 2500000) {
+      if (bytes == null || !mounted) return;
+      final mimeType = _photoMimeType(bytes);
+      if (mimeType == null || bytes.length > _maxPhotoBytes) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Pilih foto yang valid dengan ukuran maksimal 2,5 MB.')));
+            content: Text('Pilih foto JPEG, PNG, atau WebP maksimal 2,5 MB.')));
         return;
       }
+      final dataUrl = Uri.dataFromBytes(bytes, mimeType: mimeType).toString();
       setState(() {
-        _imageBytes = bytes;
-        _imageUrl = null;
+        _pendingPhoto = dataUrl;
+        _avatar = MemoryImage(bytes);
+        _saveError = null;
         _saved = false;
       });
     } catch (_) {
@@ -240,14 +287,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  ImageProvider? _imageProvider() {
-    if (_imageBytes != null) return MemoryImage(_imageBytes!);
-    final image = _imageUrl?.trim() ?? '';
+  ImageProvider? _imageProvider(String? value) {
+    final image = value?.trim() ?? '';
     if (image.isEmpty) return null;
     try {
       if (image.startsWith('data:image/')) {
         final bytes = Uri.parse(image).data?.contentAsBytes();
-        return bytes == null ? null : MemoryImage(bytes);
+        return bytes == null || bytes.isEmpty ? null : MemoryImage(bytes);
       }
       final uri = Uri.tryParse(image);
       if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
@@ -383,7 +429,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _identityCard() {
-    final provider = _imageProvider();
+    final provider = _avatar;
     final name = _user?['name']?.toString().trim() ?? '';
     final email = _user?['email']?.toString().trim() ?? '';
     final neighborhood = _user?['neighborhood'];
