@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/core/constants/app_constants.dart';
 import 'package:frontend/core/theme/nexus_guard_theme.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/screens/alerts/alert_detail_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
 import 'package:frontend/screens/auth/register_screen.dart';
 import 'package:frontend/screens/dashboard/dashboard_screen.dart';
@@ -432,6 +433,8 @@ void main() {
     _viewport(tester, const Size(390, 844));
     await _withApi(tester, (requests) async {
       await _screen(tester, const DashboardScreen());
+      expect(find.image(const AssetImage('assets/images/neighborhood.webp')),
+          findsOneWidget);
       expect(find.byKey(const ValueKey('dashboard-loading')), findsOneWidget);
       expect(find.byKey(const ValueKey('dashboard-empty')), findsNothing);
       pending.complete(_alerts());
@@ -440,6 +443,45 @@ void main() {
       expect(find.byKey(const ValueKey('dashboard-empty')), findsOneWidget);
       expect(requests, hasLength(1));
     }, respond: (_) => pending.future);
+  });
+
+  testWidgets('detail poll keeps actions active and rechecks the owner',
+      (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(390, 844));
+    final pending = Completer<http.Response>();
+    var reads = 0;
+    await _withApi(tester, (requests) async {
+      await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'));
+      expect(_button(tester, 'detail-delete-alert').onPressed, isNotNull);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pump();
+      expect(reads, 2);
+      expect(_button(tester, 'detail-update-status').onPressed, isNotNull);
+      expect(_button(tester, 'detail-delete-alert').onPressed, isNotNull);
+      expect(
+          tester.widget<TextField>(
+              find.byKey(const ValueKey('detail-response-note'))).enabled,
+          isTrue);
+
+      await _tap(tester, 'detail-delete-alert');
+      await _tap(tester, 'detail-confirm-delete');
+      expect(requests, hasLength(2));
+      // The pending read now reports a different owner. No DELETE is allowed.
+      pending.complete(_json({'success': true, 'data': _alert()}));
+      await _frames(tester);
+      expect(find.byKey(const ValueKey('detail-owner-actions')), findsNothing);
+      expect(requests.map((request) => request.method), ['GET', 'GET']);
+      expect(tester.takeException(), isNull);
+    }, respond: (request) {
+      if (++reads == 1) {
+        return _json({
+          'success': true,
+          'data': {..._alert(), 'user': _user},
+        });
+      }
+      return pending.future;
+    });
   });
 
   testWidgets('dashboard error offers retry instead of declaring an empty area',

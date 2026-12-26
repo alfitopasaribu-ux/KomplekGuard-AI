@@ -2,6 +2,7 @@
   if (typeof window === 'undefined') return;
   const scope = '/kg-push/';
   const ownerKey = 'kg.push.user.v1';
+  let checkedForUpdate = false;
 
   async function install() {
     const reg = await navigator.serviceWorker.register('/kg-push-sw.js', { scope });
@@ -50,6 +51,12 @@
       : await navigator.serviceWorker.getRegistration(scope);
     // A root worker can also match getRegistration. Never change its subscription.
     if (reg?.scope !== new URL(scope, location.origin).href) return { active: false };
+    // Existing subscribers don't visit /kg-push/. Refresh just this worker
+    // once per page without re-prompting or delaying the inbox.
+    if (action === 'status' && !checkedForUpdate && reg.active) {
+      checkedForUpdate = true;
+      reg.update().catch(() => { /* Keep the active worker when offline. */ });
+    }
     let sub = await reg.pushManager.getSubscription();
     const owner = localStorage.getItem(ownerKey);
     if (action === 'off' || (sub && owner !== user)) {

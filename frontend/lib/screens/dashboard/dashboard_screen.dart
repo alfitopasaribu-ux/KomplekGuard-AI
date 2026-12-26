@@ -368,43 +368,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _welcomeCard(bool desktop) {
+    const backdrop = Color(0xFF102F32);
     return Container(
       key: const ValueKey('dashboard-welcome'),
       constraints: BoxConstraints(minHeight: desktop ? 225 : 178),
       decoration: BoxDecoration(
-          color: const Color(0xFFE0F0E9),
-          borderRadius: BorderRadius.circular(20)),
+          color: backdrop, borderRadius: BorderRadius.circular(20)),
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-          builder: (context, constraints) => Stack(children: [
-                const Positioned.fill(
-                    child: ExcludeSemantics(
-                        child: CustomPaint(painter: _NeighborhoodPainter()))),
-                Padding(
-                  padding: EdgeInsets.all(desktop ? 30 : 20),
-                  child: SizedBox(
-                    width: constraints.maxWidth * (desktop ? 0.55 : 0.64),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Selamat datang,\n$_firstName',
-                              key: const ValueKey('dashboard-greeting'),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: _text(
-                                  size: desktop ? 33 : 22,
-                                  weight: FontWeight.w800,
-                                  height: 1.2)),
-                          const SizedBox(height: 11),
-                          Text(
-                              'Pantau kondisi lingkungan, kirim laporan, dan bantu warga di sekitar Anda.',
-                              style:
-                                  _text(size: desktop ? 15 : 12, height: 1.65)),
-                        ]),
-                  ),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        // Keep the lane in view on the right, even on a wide desktop.
+        final photoStart = desktop ? 0.40 : 0.28;
+        return Stack(alignment: Alignment.centerLeft, children: [
+          Positioned.fill(
+            left: width * photoStart,
+            child: Image.asset(
+              'assets/images/neighborhood.webp',
+              fit: BoxFit.cover,
+              alignment: const Alignment(0, 0.73),
+              excludeFromSemantics: true,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: const [
+                    backdrop,
+                    Color(0xD9102F32),
+                    Color(0xA6102F32),
+                    Color(0x18102F32),
+                    Color(0x0A102F32),
+                  ],
+                  stops: [photoStart, 0.50, 0.63, 0.77, 1.0],
                 ),
-              ])),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(desktop ? 30 : 20),
+            child: SizedBox(
+              width: width * (desktop ? 0.51 : 0.59),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Selamat datang,\n$_firstName',
+                      key: const ValueKey('dashboard-greeting'),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(
+                          size: desktop ? 33 : 22,
+                          weight: FontWeight.w800,
+                          color: Colors.white,
+                          height: 1.2)),
+                  const SizedBox(height: 11),
+                  Text(
+                      'Pantau kondisi lingkungan, kirim laporan, dan bantu warga di sekitar Anda.',
+                      style: _text(
+                          size: desktop ? 15 : 12,
+                          color: Colors.white,
+                          height: 1.6)),
+                ],
+              ),
+            ),
+          ),
+        ]);
+      }),
     );
   }
 
@@ -1005,99 +1036,4 @@ class _EmergencyContactsSheetState extends State<_EmergencyContactsSheet> {
       },
     );
   }
-}
-
-class _NeighborhoodPainter extends CustomPainter {
-  const _NeighborhoodPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.translate(size.width * 0.5, 0);
-    final width = size.width * 0.5;
-    final height = size.height;
-    final distantHill = Path()
-      ..moveTo(-width * 0.18, height)
-      ..quadraticBezierTo(
-          width * 0.26, height * 0.36, width * 0.78, height * 0.43)
-      ..quadraticBezierTo(width * 1.1, height * 0.28, width * 1.2, height * 0.5)
-      ..lineTo(width * 1.2, height)
-      ..close();
-    canvas.drawPath(distantHill, Paint()..color = const Color(0xFFBDD9BC));
-
-    void tree(double x, double y, double radius, Color color) {
-      canvas.drawRRect(
-          RRect.fromRectAndRadius(Rect.fromLTWH(x - 2.5, y, 5, radius * 1.8),
-              const Radius.circular(2)),
-          Paint()..color = const Color(0xFF74937A));
-      final foliage = Paint()..color = color;
-      canvas.drawCircle(Offset(x, y - radius * 0.44), radius, foliage);
-      canvas.drawCircle(
-          Offset(x - radius * 0.57, y + radius * 0.12), radius * 0.75, foliage);
-      canvas.drawCircle(
-          Offset(x + radius * 0.59, y + radius * 0.12), radius * 0.8, foliage);
-    }
-
-    tree(width * 0.8, height * 0.37, height * 0.12, const Color(0xFF9ABE8D));
-    tree(width * 0.51, height * 0.5, height * 0.14, const Color(0xFF80AC77));
-    tree(width * 1.01, height * 0.52, height * 0.17, const Color(0xFF719B73));
-
-    void house(
-        double x, double y, double houseWidth, double houseHeight, Color roof) {
-      final wall = Rect.fromLTWH(x, y, houseWidth, houseHeight);
-      canvas.drawRRect(RRect.fromRectAndRadius(wall, const Radius.circular(2)),
-          Paint()..color = const Color(0xFFFAF7E9));
-      canvas.drawRect(
-          Rect.fromLTWH(x + houseWidth * 0.7, y, houseWidth * 0.3, houseHeight),
-          Paint()..color = const Color(0xFFE1E4D5));
-      final roofPath = Path()
-        ..moveTo(x - houseWidth * 0.08, y + 2)
-        ..lineTo(x + houseWidth * 0.5, y - houseHeight * 0.48)
-        ..lineTo(x + houseWidth * 1.08, y + 2)
-        ..close();
-      canvas.drawPath(roofPath, Paint()..color = roof);
-      canvas.drawRect(
-          Rect.fromLTWH(x + houseWidth * 0.41, y + houseHeight * 0.54,
-              houseWidth * 0.2, houseHeight * 0.46),
-          Paint()..color = const Color(0xFF9A9F83));
-      final windowPaint = Paint()..color = const Color(0xFF82ACA5);
-      canvas.drawRect(
-          Rect.fromLTWH(x + houseWidth * 0.15, y + houseHeight * 0.2,
-              houseWidth * 0.18, houseHeight * 0.23),
-          windowPaint);
-      canvas.drawRect(
-          Rect.fromLTWH(x + houseWidth * 0.67, y + houseHeight * 0.2,
-              houseWidth * 0.15, houseHeight * 0.23),
-          windowPaint);
-    }
-
-    house(width * 0.71, height * 0.48, width * 0.23, height * 0.24,
-        const Color(0xFF78928B));
-    house(width * 0.48, height * 0.6, width * 0.3, height * 0.29,
-        const Color(0xFF4E706A));
-    house(width * 0.24, height * 0.7, width * 0.22, height * 0.21,
-        const Color(0xFF8E9A83));
-
-    final foreground = Path()
-      ..moveTo(-width * 0.15, height)
-      ..quadraticBezierTo(width * 0.36, height * 0.82, width, height * 0.88)
-      ..lineTo(width * 1.1, height)
-      ..close();
-    canvas.drawPath(foreground, Paint()..color = const Color(0xFFA7C68D));
-    final road = Path()
-      ..moveTo(width * 0.47, height)
-      ..quadraticBezierTo(
-          width * 0.73, height * 0.87, width * 0.66, height * 0.83)
-      ..lineTo(width * 0.73, height * 0.84)
-      ..quadraticBezierTo(width * 0.86, height * 0.9, width * 0.77, height)
-      ..close();
-    canvas.drawPath(road, Paint()..color = const Color(0xFFE2E7CA));
-    tree(width * 0.91, height * 0.83, height * 0.055, const Color(0xFF65946E));
-    tree(width * 0.14, height * 0.88, height * 0.05, const Color(0xFF78A77D));
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

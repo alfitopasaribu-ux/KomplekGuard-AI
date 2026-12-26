@@ -34,7 +34,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   Map<String, dynamic>? _alert;
   Map<String, dynamic>? _currentUser;
   bool _loading = true;
-  bool _loadInFlight = false;
+  Future<void>? _pendingLoad;
   bool _refreshing = false;
   bool _actionLoading = false;
   bool _confirming = false;
@@ -45,8 +45,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   String? _retryStatus;
   Timer? _pollingTimer;
 
+  // A background read must not disable buttons or unfocus the note field.
   bool get _busy =>
-      _loadInFlight || _actionLoading || _confirming || _selectingStatus;
+      _loading || _refreshing || _actionLoading || _confirming || _selectingStatus;
   bool get _canInteract =>
       _alert != null && _loadError == null && _id(_currentUser?['id']) != null;
 
@@ -112,21 +113,27 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     return latest;
   }
 
-  Future<void> _load({bool silent = false}) async {
-    if (_loadInFlight || !mounted) return;
-    _loadInFlight = true;
+  Future<void> _load({bool silent = false}) {
+    return _pendingLoad ??= _fetchDetail(silent: silent).whenComplete(() {
+      _pendingLoad = null;
+    });
+  }
 
-    setState(() {
-      if (!silent) {
+  Future<void> _fetchDetail({required bool silent}) async {
+    if (!mounted) return;
+    if (!silent) {
+      setState(() {
         _loading = _alert == null;
         _refreshing = _alert != null;
-      }
-    });
+      });
+    }
 
     try {
       final user = await AuthService.getUser();
       if (!mounted) return;
-      setState(() => _currentUser = user);
+      if (_id(user?['id']) != _id(_currentUser?['id'])) {
+        setState(() => _currentUser = user);
+      }
 
       final response =
           await AlertService.getAlertDetail(widget.alertId).timeout(_timeout);
@@ -144,6 +151,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       if (!mounted) return;
 
       setState(() {
+        _currentUser = user;
         _alert = alert;
         _loadError = null;
         _loading = false;
@@ -157,9 +165,6 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
         _loadError = _failureMessage(error,
             'Detail laporan belum dapat dimuat. Periksa koneksi lalu coba lagi.');
       });
-    } finally {
-      _loadInFlight = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -192,6 +197,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       _actionError = null;
     });
     try {
+      // Finish any earlier read before writing so it cannot overwrite a change.
+      await _pendingLoad;
+      if (!mounted || !_canInteract) return;
       final user = await AuthService.getUser();
       if (!mounted) return;
       setState(() => _currentUser = user);
@@ -281,8 +289,10 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     try {
       final confirmed = await _confirmDialog(delete: delete, status: status);
       if (!mounted || confirmed != true) return;
+      await _pendingLoad;
+      if (!mounted || !_canInteract) return;
       final user = await AuthService.getUser();
-      if (!mounted || _actionLoading || _loadInFlight) return;
+      if (!mounted || _actionLoading) return;
       setState(() => _currentUser = user);
       if (!_isOwner) {
         _failedAction(delete ? _DetailAction.delete : _DetailAction.status,
@@ -785,7 +795,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
         final bytes = Uri.parse(source).data?.contentAsBytes();
         if (bytes != null) {
           return Image.memory(bytes,
-              fit: BoxFit.cover, errorBuilder: (_, __, ___) => unavailable());
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => unavailable());
         }
       } else if (source.startsWith('http://') ||
           source.startsWith('https://')) {
