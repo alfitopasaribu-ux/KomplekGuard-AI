@@ -12,6 +12,7 @@ import '../../services/alert_service.dart';
 import '../../services/api_service.dart';
 import '../../services/safety_ai_service.dart';
 import '../../services/voice_service.dart';
+import '../../widgets/incident_sharing.dart';
 
 class CreateAlertScreen extends StatefulWidget {
   const CreateAlertScreen({super.key});
@@ -42,6 +43,9 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   bool _categoryLoading = true;
   bool _gettingLocation = false;
   bool _locationConfirmed = false;
+  bool _shareLocation = false;
+  bool _shareProfile = false;
+  bool _shareEvidence = false;
   String _locationSource = 'Koordinat manual';
   String? _categoryError;
   String? _locationError;
@@ -212,6 +216,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       }
       setState(() {
         _locationValidation = null;
+        _shareLocation = _shareProfile = _shareEvidence = false;
         _step = 2;
       });
     }
@@ -274,6 +279,9 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         'customCategory': _isLainnya ? _customCtrl.text.trim() : null,
         'latitude': _coordinate(_latitudeCtrl.text)!,
         'longitude': _coordinate(_longitudeCtrl.text)!,
+        if (_shareLocation) 'shareLocation': true,
+        if (_shareProfile) 'shareProfile': true,
+        if (_shareEvidence) 'shareEvidence': true,
         if (_photoDataUrl != null) 'photoUrl': _photoDataUrl,
       });
       if (!mounted) return;
@@ -1239,7 +1247,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               onChanged: _locationChanged,
             ),
             const SizedBox(height: 10),
-            CheckboxListTile(
+            Material(color: Colors.transparent, child: CheckboxListTile(
               key: const Key('create_location_confirm'),
               value: _locationConfirmed,
               contentPadding: EdgeInsets.zero,
@@ -1259,7 +1267,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                         _locationConfirmed = value ?? false;
                         _locationValidation = null;
                       }),
-            ),
+            )),
             if (_locationValidation != null) ...[
               const SizedBox(height: 8),
               _notice(_locationValidation!,
@@ -1303,6 +1311,31 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
             ),
             const SizedBox(height: 18),
           ],
+          const Text('Berbagi dengan warga',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Text('Pilihan ini berlaku untuk laporan ini saja, termasuk sebelum verifikasi admin. Jika wilayah belum dibagi, semua akun aktif di aplikasi ini termasuk satu lingkungan.',
+              style: TextStyle(color: NexusGuard.muted, fontSize: 12, height: 1.45)),
+          ShareOption(
+            key: const Key('share-location'),
+            title: 'Bagikan titik persis kejadian',
+            description: 'Warga dapat melihat alamat kejadian dan titik persis di peta selama laporan aktif atau diproses. Jika tidak dicentang, warga melihat area perkiraan.',
+            value: _shareLocation,
+            onChanged: _busy ? null : (v) => setState(() => _shareLocation = v),
+          ),
+          ShareOption(
+            key: const Key('share-profile'),
+            value: _shareProfile,
+            onChanged: _busy ? null : (v) => setState(() => _shareProfile = v),
+          ),
+          ShareOption(
+            key: const Key('share-evidence'),
+            title: 'Tampilkan juga isi dan foto jika sensitif',
+            description: 'Isi dan foto laporan biasa sudah terlihat. Centang hanya jika judul, deskripsi, foto dan analisis laporan sensitif aman dibagikan kepada warga selama penanganan.',
+            value: _shareEvidence,
+            onChanged: _busy ? null : (v) => setState(() => _shareEvidence = v),
+          ),
+          const SizedBox(height: 16),
           _notice(
             'Laporan akan disimpan terlebih dahulu. Jika AI belum selesai, '
             'laporan tetap dapat dilihat dan ditindaklanjuti.',

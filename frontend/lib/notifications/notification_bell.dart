@@ -18,6 +18,8 @@ class _NotificationBellState extends State<NotificationBell> {
   List<Map<String, dynamic>> _items = [];
   Timer? _timer;
   String _key = '', _user = '', _info = '';
+  String _endpoint = '';
+  DateTime? _confirmed;
   bool _active = false, _busy = false, _loading = false;
 
   @override
@@ -45,25 +47,55 @@ class _NotificationBellState extends State<NotificationBell> {
     setState(() {});
   }
 
-  Future<void> _refresh({bool initial = false}) async {
+  Future<void> _bind(Map<String, dynamic> state, {bool force = false}) async {
+    final sub = state['subscription'];
+    if (sub is! Map || sub['endpoint'] is! String || _key.isEmpty) {
+      _active = false;
+      _endpoint = '';
+      _confirmed = null;
+      if (state['error'] != null || force || _key.isEmpty || _info.startsWith('Notifikasi aktif')) {
+        _info = state['error'] ?? 'Notifikasi perangkat belum aktif.';
+      }
+      return;
+    }
+    if (!force && _active && _endpoint == sub['endpoint'] && _confirmed != null &&
+        DateTime.now().difference(_confirmed!) < const Duration(minutes: 5)) return;
+    _active = false;
+    try {
+      final result = await inbox({'op': 'bind', 'expectedUserId': _user, 'subscription': sub});
+      if (result['active'] != true) throw StateError('bind');
+      _endpoint = sub['endpoint'] as String;
+      _confirmed = DateTime.now();
+      _active = true;
+      _info = 'Notifikasi aktif di perangkat ini. Gunakan tombol uji untuk memeriksa penerimaan.';
+    } catch (_) {
+      // Keep a valid local subscription. The next refresh can bind it again.
+      _info = 'Izin diberikan, tetapi server belum mengonfirmasi pendaftaran. Muat ulang lonceng untuk mencoba lagi.';
+    }
+  }
+
+  Future<void> _refresh({bool initial = false, bool force = false}) async {
     if (_loading || _busy) return;
     _loading = true;
+    if (!initial) _redraw();
     String? target;
     try {
       final data = await inbox();
       if (!mounted) return;
       _items = List<Map<String, dynamic>>.from(data['items'] as List);
       _key = data['publicKey'] ?? '';
+      if (_user != data['userId']) {
+        _active = false;
+        _endpoint = '';
+        _info = '';
+      }
       _user = data['userId'];
       if (initial) target = (await devicePush('take'))['id'];
       final state = await devicePush('status', _key, _user);
       if (!mounted) return;
-      _active = state['active'] == true;
-      _info = state['error'] ?? (_key.isEmpty ? 'Notifikasi perangkat belum tersedia.' : '');
-      if (initial && _active && _key.isNotEmpty) {
-        await inbox({'op': 'bind', 'subscription': state['subscription']});
-      }
+      await _bind(state, force: force);
     } catch (_) {
+      _active = false;
       _info = 'Notifikasi belum dapat dimuat. Silakan coba lagi.';
     } finally {
       _loading = false;
@@ -78,26 +110,33 @@ class _NotificationBellState extends State<NotificationBell> {
     _redraw();
     try {
       if (_active) {
-        await disconnectPush();
         _active = false;
+        await disconnectPush();
+        _endpoint = '';
+        _info = 'Notifikasi perangkat dimatikan.';
       } else {
         final state = await devicePush('enable', _key, _user);
         if (!mounted) return;
-        if (state['subscription'] == null) {
-          _info = state['error'] ?? 'Notifikasi belum aktif.';
-          return;
-        }
-        try {
-          await inbox({'op': 'bind', 'subscription': state['subscription']});
-          _active = true;
-        } catch (_) {
-          await devicePush('off');
-          rethrow;
-        }
+        await _bind(state, force: true);
       }
-      _info = _active ? 'Notifikasi aktif untuk perangkat ini.' : 'Notifikasi perangkat dimatikan.';
     } catch (_) {
-      _info = 'Perubahan belum tersimpan. Periksa koneksi lalu coba lagi.';
+      _info = 'Perubahan belum terkonfirmasi. Muat ulang lonceng.';
+    } finally {
+      _busy = false;
+      _redraw();
+    }
+  }
+
+  Future<void> _testDevice() async {
+    if (_busy || _loading || !_active) return;
+    _busy = true;
+    _redraw();
+    try {
+      final data = await inbox({'op': 'test', 'expectedUserId': _user, 'endpoint': _endpoint});
+      if (data['scheduled'] != true) throw StateError('test');
+      _info = 'Uji dijadwalkan sekitar 8 detik lagi. Tutup tab sekarang tanpa keluar dari akun, lalu periksa notifikasi HP.';
+    } catch (_) {
+      _info = 'Uji belum dijadwalkan. Muat ulang lonceng dan coba lagi setelah 30 detik.';
     } finally {
       _busy = false;
       _redraw();
@@ -141,7 +180,7 @@ class _NotificationBellState extends State<NotificationBell> {
               Row(children: [
                 const Expanded(child: Text('Notifikasi', style: TextStyle(
                   fontSize: 21, color: Colors.white, fontWeight: FontWeight.bold))),
-                IconButton(onPressed: () => _refresh(), tooltip: 'Muat ulang',
+                IconButton(onPressed: () => _refresh(force: true), tooltip: 'Muat ulang',
                   icon: const Icon(Icons.refresh, color: Colors.white)),
                 IconButton(onPressed: () => Navigator.pop(sheet), tooltip: 'Tutup',
                   icon: const Icon(Icons.close, color: Colors.white)),
@@ -156,6 +195,11 @@ class _NotificationBellState extends State<NotificationBell> {
                 icon: Icon(_active ? Icons.notifications_off_outlined : Icons.notifications_active_outlined),
                 label: Text(_busy ? 'Memproses…' : _active
                   ? 'Nonaktifkan notifikasi' : 'Aktifkan notifikasi')),
+              if (_active)
+                TextButton.icon(onPressed: _busy || _loading ? null : _testDevice,
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xff90efd3)),
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Uji notifikasi di perangkat ini')),
               if (_info.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8),
                 child: Text(_info, style: const TextStyle(color: Color(0xffffe1a4)))),
               TextButton(onPressed: () => Navigator.pop(sheet, 'reports'),

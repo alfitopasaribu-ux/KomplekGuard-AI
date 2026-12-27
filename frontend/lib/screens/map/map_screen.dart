@@ -520,6 +520,10 @@ class _MapScreenState extends State<MapScreen> {
                         Text(incident.verificationStatus,
                             style: _text(11, color: NexusGuard.amber,
                                 weight: FontWeight.w700)),
+                        if (incident.data['verificationStatus'] != 'TERVERIFIKASI')
+                          Text('Jangan mendekati lokasi. Tunggu konfirmasi admin.',
+                              style: _text(11, color: const Color(0xff8e4100),
+                                  weight: FontWeight.w700)),
                         if (incident.approximate)
                           Text('Titik peta adalah perkiraan, bukan lokasi tepat.',
                             style: _text(10, color: NexusGuard.muted)),

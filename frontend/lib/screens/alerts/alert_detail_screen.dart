@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../widgets/safety_response_text.dart';
 import '../../widgets/guardian_verification_badge.dart';
+import '../../widgets/incident_sharing.dart';
 
 import '../../core/theme/nexus_guard_theme.dart';
 import '../../services/alert_service.dart';
@@ -38,6 +40,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   bool _refreshing = false;
   bool _actionLoading = false;
   bool _confirming = false;
+  bool _shareProfile = false;
   bool _selectingStatus = false;
   String? _loadError;
   String? _actionError;
@@ -212,6 +215,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
         widget.alertId,
         status,
         note: note.isEmpty ? null : note,
+        shareProfile: _shareProfile && _sharingAvailable,
       ).timeout(_timeout);
       if (!mounted) return;
       if (response['success'] != true) {
@@ -219,6 +223,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             _message(response, 'Respons belum berhasil dikirim.'));
       }
       _responseNote.clear();
+      _shareProfile = false;
       setState(() {
         _retryAction = null;
         _retryStatus = null;
@@ -629,6 +634,10 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       const SizedBox(height: 12),
       _aiAdvice(),
       const SizedBox(height: 12),
+      if (alert['verificationStatus'] != 'TERVERIFIKASI') ...[
+        IncidentCaution(alert['verificationStatus']?.toString()),
+        const SizedBox(height: 10),
+      ],
       _locationCard(alert),
       const SizedBox(height: 16),
       _reporterCard(alert),
@@ -766,8 +775,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       ),
       const SizedBox(height: 10),
       Text(
-        'Status ini menunjukkan pemeriksaan petugas, bukan keputusan otomatis AI. '
-        'Jangan mendatangi lokasi berisiko sendirian.',
+        'Status verifikasi ditentukan petugas. Analisis AI hanya sebagai informasi pendukung.',
         style: _text(size: 11, color: NexusGuard.muted),
       ),
       const SizedBox(height: 14),
@@ -889,6 +897,42 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     );
   }
 
+  List<Widget> _contacts(Map user) {
+    final image = user['image']?.toString() ?? '';
+    Uint8List? bytes;
+    if (image.startsWith('data:image/')) {
+      try {
+        bytes = Uri.parse(image).data?.contentAsBytes();
+      } on FormatException {
+        // An invalid photo should never block emergency contact details.
+      }
+    }
+    final remote = image.startsWith('https://') ? Uri.tryParse(image) : null;
+    final hasRemote = remote != null && remote.scheme == 'https' && remote.host.isNotEmpty;
+    final contact = ['phone', 'email', 'address'].any(
+        (field) => _value(user[field], fallback: '').isNotEmpty);
+    return [
+      if (bytes != null)
+        Padding(padding: const EdgeInsets.only(bottom: 10),
+          child: ClipOval(child: SizedBox.square(dimension: 56,
+            child: Image.memory(bytes,
+              fit: BoxFit.cover, errorBuilder: (_, __, ___) =>
+                const Icon(Icons.person_outline))))),
+      if (hasRemote)
+        Padding(padding: const EdgeInsets.only(bottom: 10),
+          child: ClipOval(child: Image.network(image, width: 56, height: 56,
+            fit: BoxFit.cover, errorBuilder: (_, __, ___) =>
+              const Icon(Icons.person_outline)))),
+      if (contact || user['sharedProfile'] == true) ...[
+        _info('Telepon', user['phone']),
+        _info('Email', user['email']),
+        _info('Alamat profil', user['address']),
+      ] else
+        Text('Kontak pribadi tidak dibagikan.',
+            style: _text(size: 12, color: NexusGuard.muted)),
+    ];
+  }
+
   Widget _reporterCard(Map<String, dynamic> alert) {
     final reporter =
         alert['user'] is Map ? alert['user'] as Map : <String, dynamic>{};
@@ -898,10 +942,14 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       const SizedBox(height: 14),
       _info('Nama', reporter['name']),
       _info('Peran', reporter['role']),
-      _info('Telepon', reporter['phone']),
-      _info('Alamat', reporter['address']),
+      ..._contacts(reporter),
     ]));
   }
+
+  bool get _sharingAvailable =>
+      ['AKTIF', 'DIPROSES'].contains(_alert?['status']) &&
+      _alert?['verificationStatus'] != 'DITOLAK' &&
+      _alert?['isPublic'] != false && _alert?['isFalseAlarm'] != true;
 
   Widget _responsePanel() {
     final latest = _latestOwnResponse;
@@ -911,8 +959,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       _sectionTitle('Respons Anda', Icons.volunteer_activism_outlined),
       const SizedBox(height: 10),
       Text(
-          'Beri tahu pelapor bila Anda dapat membantu. Jangan datang sendiri ke '
-          'lokasi yang belum diverifikasi; koordinasikan terlebih dahulu dengan petugas.',
+          _alert?['verificationStatus'] == 'TERVERIFIKASI'
+            ? 'Beri tahu pelapor bila Anda dapat membantu. Koordinasikan dengan petugas.'
+            : 'Jangan mendekati lokasi. Anda tetap bisa menawarkan bantuan dari tempat aman.',
           style: _text(size: 12, color: NexusGuard.muted)),
       if (latest != null)
         Padding(
@@ -939,6 +988,15 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 labelText: 'Catatan (opsional)',
                 hintText: 'Informasi bantuan yang dapat Anda berikan')),
         const SizedBox(height: 12),
+        if (_sharingAvailable)
+          ShareOption(
+            key: const Key('share-responder-profile'),
+            title: 'Bagikan profil saya pada respons ini',
+            description: 'Pelapor dan pengguna yang masuk di lingkungan ini dapat melihat nama, foto, peran, telepon, email dan alamat profil terbaru selama laporan aktif atau diproses. Jika wilayah belum dibagi, ini mencakup semua akun aktif.',
+            value: _shareProfile,
+            onChanged: _busy || !_canInteract ? null
+              : (v) => setState(() => _shareProfile = v),
+          ),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final status in _responseStatuses)
             OutlinedButton(
@@ -1003,9 +1061,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
         _chip(_responseLabel(response['responseStatus']), NexusGuard.emerald),
         const SizedBox(height: 9),
         _info('Peran', user['role']),
-        _info('Telepon', user['phone']),
-        if (_value(user['address'], fallback: '').isNotEmpty)
-          _info('Alamat', user['address']),
+        ..._contacts(user),
         if (note.isNotEmpty) _info('Catatan', note),
       ]),
     );
@@ -1019,7 +1075,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
               child:
                   Text(label, style: _text(size: 12, color: NexusGuard.muted))),
           const SizedBox(width: 8),
-          Expanded(child: Text(_value(value), style: _text(size: 12))),
+          Expanded(child: SelectionArea(child: Text(_value(value), style: _text(size: 12)))),
         ]),
       );
 

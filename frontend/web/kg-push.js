@@ -26,7 +26,47 @@
     return reg;
   }
 
-  async function perform(action, key, user) {
+  const blocked = 'Izin diblokir. Izinkan notifikasi situs ini di Chrome dan notifikasi Chrome di pengaturan HP.';
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  function decode(value) {
+    const data = value.trim().replace(/-/g, '+').replace(/_/g, '/');
+    const key = Uint8Array.from(atob(data.padEnd(Math.ceil(data.length / 4) * 4, '=')), c => c.charCodeAt(0));
+    if (key.length !== 65 || key[0] !== 4) throw new Error('key');
+    return key;
+  }
+
+  function stale(sub, bytes) {
+    if (sub.expirationTime != null && sub.expirationTime <= Date.now()) return true;
+    const key = sub.options?.applicationServerKey;
+    if (!key) return false;
+    const actual = new Uint8Array(key);
+    return actual.length !== bytes.length || actual.some((v, i) => v !== bytes[i]);
+  }
+
+  async function remove(reg, sub) {
+    if (sub && !(await sub.unsubscribe()) && await reg.pushManager.getSubscription()) {
+      throw new Error('unsubscribe');
+    }
+    localStorage.removeItem(ownerKey);
+    try { for (const n of await reg.getNotifications()) n.close(); } catch { /* optional */ }
+  }
+
+  async function subscribe(reg, bytes) {
+    const options = { userVisibleOnly: true, applicationServerKey: bytes };
+    try {
+      return await reg.pushManager.subscribe(options);
+    } catch (err) {
+      if (!['AbortError', 'NetworkError', 'InvalidStateError'].includes(err.name)) throw err;
+      await delay(750);
+      const current = await reg.pushManager.getSubscription();
+      if (current && !stale(current, bytes)) return current;
+      if (current) await remove(reg, current);
+      return reg.pushManager.subscribe(options);
+    }
+  }
+
+  async function perform(action, key, user, stage) {
     if (action === 'take') {
       const url = new URL(window.location.href);
       const id = url.searchParams.get('kg_notice');
@@ -40,51 +80,74 @@
         !window.PushManager || !window.Notification) {
       return { error: 'Browser ini belum mendukung notifikasi. Di iPhone, tambahkan situs ke Layar Utama lalu buka dari ikonnya.' };
     }
-    // Request permission directly from a button click, before any asynchronous work.
-    if (action === 'enable' && Notification.permission !== 'granted') {
+    const enable = action === 'enable';
+    if (action !== 'off' && (!user || !key)) {
+      return { error: 'Konfigurasi notifikasi belum tersedia. Muat ulang lonceng.' };
+    }
+    if (action !== 'off' && Notification.permission === 'denied') return { error: blocked };
+    if (enable && Notification.permission !== 'granted') {
+      stage.message = blocked;
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') return { error: permission === 'denied'
-        ? 'Izin diblokir. Izinkan notifikasi di pengaturan situs.'
-        : 'Izin notifikasi belum diberikan.' };
+        ? blocked : 'Pilih Izinkan saat diminta, kemudian coba lagi.' };
     }
-    const reg = action === 'enable' ? await install()
-      : await navigator.serviceWorker.getRegistration(scope);
-    // A root worker can also match getRegistration. Never change its subscription.
-    if (reg?.scope !== new URL(scope, location.origin).href) return { active: false };
-    // Existing subscribers don't visit /kg-push/. Refresh just this worker
-    // once per page without re-prompting or delaying the inbox.
+    stage.message = 'Layanan latar belakang belum siap. Buka situs langsung di Chrome, muat ulang dan coba lagi.';
+    const reg = enable ? await install() : await navigator.serviceWorker.getRegistration(scope);
+    if (reg?.scope !== new URL(scope, location.origin).href) {
+      return enable ? { error: stage.message } : { active: false };
+    }
     if (action === 'status' && !checkedForUpdate && reg.active) {
       checkedForUpdate = true;
-      reg.update().catch(() => { /* Keep the active worker when offline. */ });
+      reg.update().catch(() => {});
     }
+    stage.message = 'Pendaftaran perangkat tidak terbaca. Coba lagi dengan koneksi stabil.';
     let sub = await reg.pushManager.getSubscription();
-    const owner = localStorage.getItem(ownerKey);
-    if (action === 'off' || (sub && owner !== user)) {
-      const endpoint = sub?.endpoint;
-      if (sub && !(await sub.unsubscribe()) && await reg.pushManager.getSubscription()) {
-        throw new Error('unsubscribe');
-      }
-      localStorage.removeItem(ownerKey);
-      sub = null;
-      if (reg.getNotifications) {
-        try { for (const n of await reg.getNotifications()) n.close(); } catch { /* optional */ }
-      }
-      if (action === 'off') return { active: false, endpoint };
+    const endpoint = sub?.endpoint;
+    if (action === 'off') {
+      await remove(reg, sub);
+      return { active: false, endpoint };
     }
-    if (action === 'enable' && user && key) {
-      const data = key.replace(/-/g, '+').replace(/_/g, '/');
-      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-      if (!sub) sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true, applicationServerKey: bytes,
-      });
+    stage.message = 'Izinkan penyimpanan data situs di browser lalu coba lagi.';
+    const owner = localStorage.getItem(ownerKey);
+    if (sub && owner !== user) {
+      await remove(reg, sub);
+      sub = null;
+    }
+    stage.message = 'Kunci notifikasi situs tidak valid. Muat ulang halaman.';
+    const bytes = decode(key);
+    if (!enable && (!sub || stale(sub, bytes) || Notification.permission !== 'granted')) {
+      return owner === user ? { error: 'Pendaftaran perlu diperbarui. Tekan Aktifkan notifikasi.' }
+        : { active: false };
+    }
+    if (enable) {
+      stage.message = 'Layanan push HP belum dapat mendaftar. Cek koneksi, izin notifikasi Chrome dan pembaruan browser, lalu coba lagi.';
+      if (sub && stale(sub, bytes)) {
+        await remove(reg, sub);
+        sub = null;
+      }
+      if (!sub) sub = await subscribe(reg, bytes);
+      stage.message = 'Izinkan penyimpanan data situs di browser lalu coba lagi.';
       localStorage.setItem(ownerKey, user);
     }
-    if (!sub || Notification.permission !== 'granted') return { active: false };
+    if (localStorage.getItem(ownerKey) !== user || !sub) return { active: false };
     return { active: true, subscription: sub.toJSON() };
   }
 
+  let pending;
   window.kgPush = async (action, key, user) => {
-    try { return JSON.stringify(await perform(action, key, user)); }
-    catch { return JSON.stringify({ error: 'Gagal mengatur notifikasi. Periksa izin browser dan koneksi lalu coba lagi.' }); }
+    const stage = { message: 'Buka situs di browser biasa melalui HTTPS.' };
+    try {
+      // Keep status polling from racing activation or logout.
+      if (action !== 'take' && pending) await pending;
+      const task = perform(action, key, user, stage);
+      if (action !== 'take') {
+        const done = task.catch(() => {}).finally(() => { if (pending === done) pending = null; });
+        pending = done;
+      }
+      return JSON.stringify(await task);
+    } catch (err) {
+      const reason = err.name === 'NotAllowedError' ? blocked : stage.message;
+      return JSON.stringify({ error: reason + ' (' + (err.name || 'Error') + ')' });
+    }
   };
 })();

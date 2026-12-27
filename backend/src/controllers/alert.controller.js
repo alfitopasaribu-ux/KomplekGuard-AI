@@ -1,7 +1,7 @@
 const { background, broadcast, statusType } = require('../notifications/delivery');
 const prisma = require('../config/database');
 const { sendSuccess, sendError } = require('../utils/response');
-const { findVerificationMap, verificationFor, residentAlertView, reviewIndicators } = require('../utils/guardianVerify');
+const { sharingLog, residentViews } = require('../utils/incidentSharing');
 
 function isOwner(req, alert) {
   return alert.userId === req.user.id;
@@ -90,8 +90,8 @@ const getAlerts = async (req, res) => {
       },
     });
 
-    const checks = await findVerificationMap(prisma, alerts.map(a => a.id));
-    return sendSuccess(res, 'Daftar alert', alerts.map(a => residentAlertView(a, req.user, verificationFor(a.id, checks))));
+    res.set('Cache-Control', 'private, no-store');
+    return sendSuccess(res, 'Daftar alert', await residentViews(prisma, alerts, req.user));
   } catch (e) {
     return sendError(res, e.message, 500);
   }
@@ -111,8 +111,8 @@ const getActiveAlerts = async (req, res) => {
       },
     });
 
-    const checks = await findVerificationMap(prisma, alerts.map(a => a.id));
-    return sendSuccess(res, 'Alert aktif', alerts.map(a => residentAlertView(a, req.user, verificationFor(a.id, checks))));
+    res.set('Cache-Control', 'private, no-store');
+    return sendSuccess(res, 'Alert aktif', await residentViews(prisma, alerts, req.user));
   } catch (e) {
     return sendError(res, e.message, 500);
   }
@@ -132,8 +132,8 @@ const getAlertHistory = async (req, res) => {
       },
     });
 
-    const checks = await findVerificationMap(prisma, alerts.map(a => a.id));
-    return sendSuccess(res, 'Riwayat alert', alerts.map(a => residentAlertView(a, req.user, verificationFor(a.id, checks))));
+    res.set('Cache-Control', 'private, no-store');
+    return sendSuccess(res, 'Riwayat alert', await residentViews(prisma, alerts, req.user));
   } catch (e) {
     return sendError(res, e.message, 500);
   }
@@ -175,32 +175,34 @@ const createAlert = async (req, res) => {
     const finalAddress =
       address ||
       osmAddress ||
-      user.address ||
       `Koordinat: ${latitude}, ${longitude}`;
 
-    const alert = await prisma.alert.create({
-      data: {
-        userId: req.user.id,
-        categoryId: categoryId || null,
-        neighborhoodId: user.neighborhoodId || null,
-        customCategory: customCategory || null,
-        title,
-        description,
-        latitude: Number(latitude),
-        longitude: Number(longitude),
-        address: finalAddress,
-        photoUrl: photoUrl || null,
-        status: 'AKTIF',
-      },
-      include: alertInclude,
-    });
-
-    await prisma.activityLog.create({
-      data: {
-        userId: req.user.id,
-        action: 'CREATE_ALERT',
-        description: `Membuat alert: ${title}`,
-      },
+    const alert = await prisma.$transaction(async tx => {
+      const alert = await tx.alert.create({
+        data: {
+          userId: req.user.id,
+          categoryId: categoryId || null,
+          neighborhoodId: user.neighborhoodId || null,
+          customCategory: customCategory || null,
+          title,
+          description,
+          latitude: Number(latitude),
+          longitude: Number(longitude),
+          address: finalAddress,
+          photoUrl: photoUrl || null,
+          status: 'AKTIF',
+        },
+        include: alertInclude,
+      });
+      await tx.activityLog.createMany({ data: [
+        {
+          userId: req.user.id,
+          action: 'CREATE_ALERT',
+          description: `Membuat alert: ${title}`,
+        },
+        sharingLog(alert, req.body),
+      ] });
+      return alert;
     });
 
     background(() => broadcast(prisma, alert, 'ALERT_NEW'));
@@ -226,8 +228,8 @@ const getAlertById = async (req, res) => {
       return sendError(res, 'Alert tidak ditemukan', 404);
     }
 
-    const checks = await findVerificationMap(prisma, [alert.id]);
-    return sendSuccess(res, 'Detail alert', residentAlertView(alert, req.user, verificationFor(alert.id, checks)));
+    res.set('Cache-Control', 'private, no-store');
+    return sendSuccess(res, 'Detail alert', (await residentViews(prisma, [alert], req.user, true))[0]);
   } catch (e) {
     return sendError(res, e.message, 500);
   }
@@ -296,8 +298,8 @@ const updateAlertStatus = async (req, res) => {
     if (alert.status !== updated.status) {
       background(() => broadcast(prisma, updated, statusType[updated.status]));
     }
-    const checks = await findVerificationMap(prisma, [updated.id]);
-    return sendSuccess(res, 'Status alert berhasil diperbarui', residentAlertView(updated, req.user, verificationFor(updated.id, checks)));
+
+    return sendSuccess(res, 'Status alert berhasil diperbarui', (await residentViews(prisma, [updated], req.user, true))[0]);
   } catch (e) {
     return sendError(res, e.message, 500);
   }

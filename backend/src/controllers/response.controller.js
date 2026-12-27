@@ -2,7 +2,7 @@ const { PrismaClient } = require("@prisma/client");
 
 const { background, deliver } = require('../notifications/delivery');
 const prisma = new PrismaClient();
-const { isSensitiveAlert, STAFF_ROLES, findVerificationMap, verificationFor } = require('../utils/guardianVerify');
+const { sharingLog, residentViews } = require('../utils/incidentSharing');
 
 function getUserId(req) {
   return req.user?.id || req.user?.userId || req.userId;
@@ -50,24 +50,35 @@ exports.respondToAlert = async (req, res) => {
       where: { id: userId },
     });
 
-    const response = await prisma.alertResponse.create({
-      data: {
-        alertId: id,
-        userId,
-        responseStatus,
-        note: note || null,
-        latitude: latitude ? Number(latitude) : null,
-        longitude: longitude ? Number(longitude) : null,
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            role: true,
+    const response = await prisma.$transaction(async tx => {
+      const response = await tx.alertResponse.create({
+        data: {
+          alertId: id,
+          userId,
+          responseStatus,
+          note: note || null,
+          latitude: latitude ? Number(latitude) : null,
+          longitude: longitude ? Number(longitude) : null,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              role: true,
+            },
           },
         },
-      },
+      });
+      await tx.activityLog.createMany({ data: [
+        {
+          userId,
+          action: "RESPOND_ALERT",
+          description: `Merespons alert "${alert.title}" dengan status ${responseStatus}`,
+        },
+        sharingLog(response, req.body, true),
+      ] });
+      return response;
     });
 
     if (alert.userId !== userId) {
@@ -86,14 +97,6 @@ exports.respondToAlert = async (req, res) => {
         await deliver(prisma, [notification]);
       });
     }
-
-    await prisma.activityLog.create({
-      data: {
-        userId,
-        action: "RESPOND_ALERT",
-        description: `Merespons alert "${alert.title}" dengan status ${responseStatus}`,
-      },
-    });
 
     return success(res, "Respons berhasil dikirim.", {
       id: response.id,
@@ -116,13 +119,10 @@ exports.getAlertResponses = async (req, res) => {
     const incident = await prisma.alert.findUnique({
       where: { id },
       select: { id: true, userId: true, title: true, description: true, customCategory: true,
+        latitude: true, longitude: true, neighborhoodId: true, status: true, isPublic: true, isFalseAlarm: true,
         category: { select: { name: true } } },
     });
     if (!incident) return failed(res, "Alert tidak ditemukan.", 404);
-    const verificationMap = await findVerificationMap(prisma, [id]);
-    const verification = verificationFor(id, verificationMap);
-    const isPrivate = (isSensitiveAlert(incident) || verification.status !== 'TERVERIFIKASI')
-      && incident.userId !== req.user.id && !STAFF_ROLES.has(req.user.role);
     const responses = await prisma.alertResponse.findMany({
       where: {
         alertId: id,
@@ -141,10 +141,11 @@ exports.getAlertResponses = async (req, res) => {
       },
     });
 
-    return success(res, "Daftar respons berhasil diambil.", responses.map(r => ({
-      id: r.id, alertId: r.alertId, userId: r.userId,
-      responseStatus: r.responseStatus, note: isPrivate ? null : r.note,
-      createdAt: r.createdAt, user: r.user,
+    res.set('Cache-Control', 'private, no-store');
+    const [view] = await residentViews(prisma, [{ ...incident, responses }], req.user, true);
+    return success(res, "Daftar respons berhasil diambil.", view.responses.map(r => ({
+      id: r.id, alertId: id, userId: r.userId, responseStatus: r.responseStatus,
+      note: r.note, createdAt: r.createdAt, user: r.user,
     })));
   } catch (error) {
     return failed(res, error.message);

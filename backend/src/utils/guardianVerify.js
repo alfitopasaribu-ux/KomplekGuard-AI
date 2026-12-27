@@ -43,8 +43,7 @@ function verificationFor(alertId, byId) {
   };
 }
 
-// Sensitivity is intentionally conservative. New and private-assistance alerts
-// never reveal precise coordinates to other residents, even if text is vague.
+// Keep sensitive content private by default. Opt-ins are scoped separately.
 function isSensitiveAlert(alert) {
   const text = [alert.title, alert.description, alert.customCategory, alert.category?.name]
     .filter(Boolean).join(' ').toLowerCase();
@@ -53,27 +52,30 @@ function isSensitiveAlert(alert) {
 
 // Coordinates are rounded, not randomly shifted: map markers represent an
 // approximate area, never a safe route or confirmed incident point.
-function residentAlertView(alert, viewer, verification) {
+function residentAlertView(alert, viewer, verification, sharing = {}) {
   const owner = alert.userId === viewer.id;
   const privileged = STAFF_ROLES.has(viewer.role);
   const sensitive = isSensitiveAlert(alert);
   const approximate = !owner && !privileged &&
-    (verification.status !== 'TERVERIFIKASI' || sensitive);
+    sharing.point !== true && (sharing.explicit || verification.status !== 'TERVERIFIKASI' || sensitive ||
+      alert.isFalseAlarm === true || alert.isPublic === false);
   const detail = { ...alert, verificationStatus: verification.status,
     verifiedAt: verification.verifiedAt, locationApproximate: approximate };
+  // A reporter is not automatically entitled to responders' private contacts.
+  if (!privileged && Array.isArray(detail.responses)) {
+    detail.responses = detail.responses.map(r => ({
+      id: r.id, userId: r.userId, responseStatus: r.responseStatus,
+      note: !owner && r.userId !== viewer.id && (sensitive || verification.status !== 'TERVERIFIKASI')
+        ? null : r.note, createdAt: r.createdAt,
+      user: r.user ? { id: r.user.id, name: r.user.name, role: r.user.role } : null,
+    }));
+  }
   if (!owner && !privileged) {
     if (detail.user) detail.user = {
       id: detail.user.id,
       name: sensitive ? 'Warga' : detail.user.name,
       role: detail.user.role,
     };
-    if (Array.isArray(detail.responses)) {
-      detail.responses = detail.responses.map(r => ({
-        id: r.id, userId: r.userId, responseStatus: r.responseStatus,
-        note: sensitive ? null : r.note, createdAt: r.createdAt,
-        user: r.user ? { id: r.user.id, name: r.user.name, role: r.user.role } : null,
-      }));
-    }
     if (Array.isArray(detail.aiSummaries)) {
       detail.aiSummaries = detail.aiSummaries.map(({ rawAiResponse, ...rest }) => rest);
     }
@@ -84,7 +86,7 @@ function residentAlertView(alert, viewer, verification) {
       detail.address = 'Area perkiraan' +
         (alert.neighborhood?.name ? ' - ' + alert.neighborhood.name : '');
     }
-    if (sensitive) {
+    if (sensitive && !sharing.evidence) {
       detail.title = 'Laporan bantuan atau keamanan pribadi';
       detail.description = 'Ada laporan warga yang memerlukan perhatian. ' +
         'Informasi sensitif hanya tersedia bagi petugas berwenang.';
@@ -93,6 +95,11 @@ function residentAlertView(alert, viewer, verification) {
       detail.aiSummary = null;
       detail.aiSummaries = [];
     }
+  }
+  if (detail.user && sharing.reporter) detail.user = sharing.reporter;
+  if (sharing.helpers && detail.responses) {
+    detail.responses = detail.responses.map(r => sharing.helpers.has(r.id)
+      ? { ...r, user: sharing.helpers.get(r.id) } : r);
   }
   return detail;
 }

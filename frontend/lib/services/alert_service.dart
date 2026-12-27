@@ -26,9 +26,11 @@ class AlertService {
     String id,
     String responseStatus, {
     String? note,
+    bool shareProfile = false,
   }) async {
     return await ApiService.post('/alerts/$id/respond', {
       'responseStatus': responseStatus,
+      if (shareProfile) 'shareProfile': true,
       'note': note,
     });
   }

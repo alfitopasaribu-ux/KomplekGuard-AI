@@ -3,7 +3,7 @@ const { timingSafeEqual } = require('node:crypto');
 const db = require('../config/database');
 const { authMiddleware } = require('../middleware/auth.middleware');
 const { sendSuccess, sendError } = require('../utils/response');
-const { messages, staff, publicKey, validSubscription, deliver, broadcast, background } = require('./delivery');
+const { scheduleDeviceTest, messages, staff, publicKey, validSubscription, deliver, broadcast, background } = require('./delivery');
 const router = express.Router();
 
 function panelOnly(req, res, next) {
@@ -17,6 +17,8 @@ function panelOnly(req, res, next) {
   req.panel = true;
   next();
 }
+
+const recentTests = new Map();
 
 async function handler(req, res) {
   res.set('Cache-Control', 'private, no-store');
@@ -55,6 +57,20 @@ async function handler(req, res) {
       await db.notification.updateMany({ where: { id: item.id, userId: id, isRead: false },
         data: { isRead: true, readAt: new Date() } });
       return sendSuccess(res, 'Sudah dibaca', item);
+    }
+    if (['test', 'bind'].includes(op) && input.expectedUserId != null && input.expectedUserId !== id) {
+      return sendError(res, 'Akun berubah. Muat ulang halaman.', 409);
+    }
+    if (op === 'test' && !req.panel) {
+      const now = Date.now();
+      for (const [uid, until] of recentTests) if (until <= now) recentTests.delete(uid);
+      if (recentTests.has(id)) return sendError(res, 'Tunggu 30 detik sebelum menguji lagi.', 429);
+      recentTests.set(id, now + 30000);
+      if (!await scheduleDeviceTest(db, id, input.endpoint)) {
+        recentTests.delete(id);
+        return sendError(res, 'Perangkat belum terdaftar. Muat ulang lonceng.', 409);
+      }
+      return sendSuccess(res, 'Uji dijadwalkan', { scheduled: true });
     }
     if (op === 'bind' && validSubscription(input.subscription)) {
       if (!publicKey()) return sendError(res, 'Notifikasi perangkat belum tersedia.', 503);

@@ -81,3 +81,23 @@ test('preview deployments cannot send background broadcasts', async () => {
   if (old === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = old;
   assert.equal(called, false);
 });
+
+test('a test push is scoped to one authenticated resident device and does not create a report', async () => {
+  const { scheduleDeviceTest } = require('../src/notifications/delivery');
+  const device = { userId: 'owner', endpoint: sub.endpoint, surface: 'resident', ...sub.keys };
+  const db = { pushSubscription: { findFirst: async ({ where }) =>
+    Object.entries(where).every(([k, v]) => device[k] === v) ? device : null,
+    findMany: async () => [device, { ...device, surface: 'panel' },
+      { ...device, auth: 'changed' }, { ...device, userId: 'other' },
+      { ...device, endpoint: sub.endpoint + '2' }] } };
+  const scheduled = [];
+  assert.equal(await scheduleDeviceTest(db, 'other', sub.endpoint, fn => scheduled.push(fn)), false);
+  assert.equal(await scheduleDeviceTest(db, 'owner', sub.endpoint, fn => scheduled.push(fn)), true);
+  assert.equal(scheduled.length, 1);
+  const sent = [];
+  await deliver(db, [{ userId: 'owner', id: '' }], async (target, body) => sent.push(JSON.parse(body)),
+    { endpoint: sub.endpoint, surface: 'resident', auth: sub.keys.auth });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, '');
+  assert.match(sent[0].title, /^Uji/);
+});

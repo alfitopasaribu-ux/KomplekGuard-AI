@@ -3,7 +3,7 @@ const { waitUntil } = require('@vercel/functions');
 const { findVerificationMap, verificationFor } = require('../utils/guardianVerify');
 
 const messages = {
-  ALERT_NEW: ['Laporan bahaya baru', 'Ada laporan baru di lingkungan Anda. Belum diverifikasi.'],
+  ALERT_NEW: ['Laporan bahaya baru', 'Ada laporan baru di lingkungan Anda. Belum diverifikasi. Jangan mendekati lokasi.'],
   ALERT_REVIEW: ['Perlu pemeriksaan', 'Laporan bahaya baru menunggu pemeriksaan petugas.'],
   ALERT_RESPONSE: ['Respons warga', 'Ada tanggapan baru pada laporan Anda.'],
   ALERT_ACTIVE: ['Laporan aktif kembali', 'Buka laporan untuk memeriksa perkembangan terbaru.'],
@@ -57,11 +57,12 @@ function validSubscription(sub) {
 }
 
 // Lock screens receive only fixed text and an opaque inbox ID, never incident text or coordinates.
-async function deliver(db, rows, send = webpush.sendNotification) {
+async function deliver(db, rows, send = webpush.sendNotification, testDevice = null) {
   if (!rows.length || !publicKey()) return;
   const byUser = new Map(rows.map(n => [n.userId, n]));
   const devices = await db.pushSubscription.findMany({
-    where: { userId: { in: [...byUser.keys()] }, user: { isActive: true } },
+    where: { userId: { in: [...byUser.keys()] }, user: { isActive: true },
+      ...(testDevice || {}) },
     include: { user: { select: { role: true } } },
   });
   for (let i = 0; i < devices.length; i += 8) {
@@ -69,11 +70,16 @@ async function deliver(db, rows, send = webpush.sendNotification) {
       const { endpoint, p256dh, auth, userId, surface } = device;
       const sub = { endpoint, keys: { p256dh, auth } };
       const row = byUser.get(userId);
-      if (!row || !validSubscription(sub) || (surface === 'panel' && !staff.includes(device.user.role))) return;
-      const [title, body] = messages[row.type] || messages.GUARDIAN_VERIFY;
+      if (!row || !validSubscription(sub)) return;
+      if (testDevice && (surface !== 'resident' || endpoint !== testDevice.endpoint ||
+          auth !== testDevice.auth)) return;
+      if (surface === 'panel' && !staff.includes(device.user.role)) return;
+      const [title, body] = testDevice
+        ? ['Uji KomplekGuard AI', 'Notifikasi perangkat ini berhasil diterima. Ini hanya uji coba.']
+        : messages[row.type] || messages.GUARDIAN_VERIFY;
       try {
         await send(sub, JSON.stringify({ id: row.id, title, body }), {
-          vapidDetails: cfg(), TTL: 600, urgency: 'high', timeout: 5000,
+          vapidDetails: cfg(), TTL: testDevice ? 60 : 600, urgency: 'high', timeout: 5000,
         });
       } catch (err) {
         if (err.statusCode === 404 || err.statusCode === 410) {
@@ -84,6 +90,21 @@ async function deliver(db, rows, send = webpush.sendNotification) {
       }
     }));
   }
+}
+
+// The delay gives the user time to close the tab. Re-read the binding after
+// the delay so logout, device rotation or switching accounts cancels the test.
+async function scheduleDeviceTest(db, userId, endpoint, enqueue = background) {
+  if (!publicKey() || typeof endpoint !== 'string' || !endpoint || endpoint.length > 1800) return false;
+  const where = { endpoint, userId, surface: 'resident' };
+  const device = await db.pushSubscription.findFirst({ where, select: { auth: true } });
+  if (!device) return false;
+  enqueue(async () => {
+    await new Promise(resolve => setTimeout(resolve, 8000));
+    await deliver(db, [{ userId, id: '' }], webpush.sendNotification,
+      { endpoint, surface: 'resident', auth: device.auth });
+  });
+  return true;
 }
 
 async function broadcast(db, alert, type) {
@@ -113,4 +134,4 @@ function background(work) {
   const task = Promise.resolve().then(work).catch(() => console.warn('Notification task failed'));
   try { waitUntil(task); } catch { /* The promise still runs in standalone Express. */ }
 }
-module.exports = { messages, statusType, staff, publicKey, validSubscription, audience, deliver, broadcast, background };
+module.exports = { scheduleDeviceTest, messages, statusType, staff, publicKey, validSubscription, audience, deliver, broadcast, background };

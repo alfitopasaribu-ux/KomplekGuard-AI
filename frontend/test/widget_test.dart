@@ -11,6 +11,7 @@ import 'package:frontend/core/constants/app_constants.dart';
 import 'package:frontend/core/theme/nexus_guard_theme.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/screens/alerts/alert_detail_screen.dart';
+import 'package:frontend/screens/alerts/create_alert_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
 import 'package:frontend/screens/auth/register_screen.dart';
 import 'package:frontend/screens/dashboard/dashboard_screen.dart';
@@ -465,6 +466,63 @@ void main() {
       expect(find.byKey(const ValueKey('dashboard-empty')), findsOneWidget);
       expect(requests, hasLength(1));
     }, respond: (_) => pending.future);
+  });
+
+  testWidgets('new incident shares only choices made at confirmation', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(390, 844));
+    await _withApi(tester, (requests) async {
+      const geo = MethodChannel('flutter.baseflow.com/geolocator');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(geo, (call) async => 0);
+      addTearDown(() => messenger.setMockMethodCallHandler(geo, null));
+      await _screen(tester, const CreateAlertScreen());
+      await _tap(tester, 'create_category');
+      await tester.tap(find.text('Pohon tumbang').last);
+      await _frames(tester);
+      await tester.enterText(find.byKey(const Key('create_title')), 'Pohon tumbang');
+      await tester.enterText(find.byKey(const Key('create_description')), 'Contoh pengujian lokal');
+      await _tap(tester, 'create_next');
+      await tester.enterText(find.byKey(const Key('create_latitude')), '-8.650123');
+      await tester.enterText(find.byKey(const Key('create_longitude')), '115.21678');
+      await _tap(tester, 'create_location_confirm');
+      await _tap(tester, 'create_next');
+      expect(find.text('Berbagi dengan warga'), findsOneWidget);
+      await _tap(tester, 'share-location');
+      await _tap(tester, 'share-profile');
+      await _tap(tester, 'create_submit');
+      final payload = jsonDecode(requests.singleWhere((r) => r.method == 'POST').body);
+      expect(payload['shareLocation'], true);
+      expect(payload['shareProfile'], true);
+      expect(payload['shareEvidence'], isNull);
+      expect(payload['latitude'], -8.650123);
+      expect(tester.takeException(), isNull);
+    }, respond: (request) {
+      if (request.url.path.endsWith('/categories')) {
+        return _json({'success': true, 'data': [{'id': 'tree', 'name': 'Pohon tumbang'}]});
+      }
+      return _json({'success': false, 'message': 'Local test'});
+    });
+  });
+
+  testWidgets('incident warns before approach and helpers opt in per response', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(360, 780));
+    await _withApi(tester, (requests) async {
+      await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'));
+      expect(find.textContaining('Jangan mendekati lokasi.'), findsWidgets);
+      expect(find.text('kontak@example.test'), findsOneWidget);
+      await _tap(tester, 'share-responder-profile');
+      await _tap(tester, 'detail-response-SAYA_BISA_BANTU');
+      final sent = requests.where((r) => r.method == 'POST');
+      expect(jsonDecode(sent.single.body)['shareProfile'], true);
+      await _tap(tester, 'detail-response-SUDAH_DI_LOKASI');
+      expect(jsonDecode(sent.last.body)['shareProfile'], isNull);
+      expect(tester.takeException(), isNull);
+    }, respond: (request) => _json({'success': true, 'data': {
+      ..._alert(), 'verificationStatus': 'BELUM_DIVERIFIKASI',
+      'user': {'id': 'reporter', 'name': 'Budi', 'email': 'kontak@example.test'},
+    }}));
   });
 
   testWidgets('detail poll keeps actions active and rechecks the owner',
