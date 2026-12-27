@@ -273,9 +273,11 @@ void main() {
     _viewport(tester, const Size(390, 844));
     await _withApi(tester, (requests) async {
       await tester.pumpWidget(const KomplekGuardApp());
+      _expectNeighborhoodLogo(tester, 80);
       await tester.pump(const Duration(seconds: 2));
       await _frames(tester);
       expect(find.byType(DashboardScreen), findsOneWidget);
+      _expectNeighborhoodLogo(tester, 38);
       expect(find.textContaining('Nadia'), findsWidgets);
       final request = requests.single;
       expect(request.method, 'GET');
@@ -446,8 +448,15 @@ void main() {
     _viewport(tester, const Size(390, 844));
     await _withApi(tester, (requests) async {
       await _screen(tester, const DashboardScreen());
-      expect(find.image(const AssetImage('assets/images/neighborhood.webp')),
-          findsOneWidget);
+      _expectNeighborhoodLogo(tester, 38);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('dashboard-welcome')),
+          matching:
+              find.image(const AssetImage('assets/images/neighborhood.webp')),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('dashboard-loading')), findsOneWidget);
       expect(find.byKey(const ValueKey('dashboard-empty')), findsNothing);
       pending.complete(_alerts());
