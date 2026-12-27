@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/nexus_guard_theme.dart';
 import '../../widgets/guardian_verification_badge.dart';
+import '../../widgets/neighborhood_logo.dart';
 import '../../services/alert_service.dart';
 import '../../services/api_service.dart';
 import '../../services/auth_service.dart';
@@ -299,14 +300,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       toolbarHeight: desktop ? 86 : 76,
       titleSpacing: desktop ? 32 : 18,
       title: Row(children: [
-        Container(
-          width: 38,
-          height: 42,
-          decoration: BoxDecoration(
-              color: Colors.white, borderRadius: BorderRadius.circular(12)),
-          child: const Icon(Icons.shield_outlined,
-              color: NexusGuard.emerald, size: 29),
-        ),
+        const NeighborhoodLogo(size: 38),
         const SizedBox(width: 11),
         Expanded(
             child:

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
+import '../../widgets/neighborhood_logo.dart';
 import '../dashboard/dashboard_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -136,13 +137,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget _brand(BuildContext context) {
     return Row(
       children: [
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-              color: _emerald, borderRadius: BorderRadius.circular(14)),
-          child:
-              const Icon(Icons.shield_outlined, color: Colors.white, size: 25),
-        ),
+        const NeighborhoodLogo(size: 45),
         const SizedBox(width: 12),
         Expanded(
             child: Column(

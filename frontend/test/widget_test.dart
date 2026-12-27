@@ -14,6 +14,7 @@ import 'package:frontend/screens/alerts/alert_detail_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
 import 'package:frontend/screens/auth/register_screen.dart';
 import 'package:frontend/screens/dashboard/dashboard_screen.dart';
+import 'package:frontend/widgets/neighborhood_logo.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -176,6 +177,17 @@ ButtonStyleButton _button(WidgetTester tester, String key) =>
         )
         .first);
 
+void _expectNeighborhoodLogo(WidgetTester tester, double size) {
+  final logo = find.byType(NeighborhoodLogo);
+  expect(logo, findsOneWidget);
+  expect(tester.getSize(logo), Size.square(size));
+  final photo = tester.widget<Image>(
+    find.descendant(of: logo, matching: find.byType(Image)),
+  );
+  expect(photo.image, const AssetImage('assets/images/neighborhood.webp'));
+  expect(photo.fit, BoxFit.cover);
+}
+
 Future<void> _expectSession() async {
   final prefs = await SharedPreferences.getInstance();
   expect(prefs.getString(AppConstants.tokenKey), _token);
@@ -245,6 +257,7 @@ void main() {
     _viewport(tester, const Size(390, 844));
     await _withApi(tester, (requests) async {
       await tester.pumpWidget(const KomplekGuardApp());
+      _expectNeighborhoodLogo(tester, 80);
       await tester.pump(const Duration(seconds: 2));
       await _frames(tester);
       expect(find.byType(LoginScreen), findsOneWidget);
@@ -596,6 +609,7 @@ void main() {
       _viewport(tester, viewport.size);
       await _withApi(tester, (requests) async {
         await _screen(tester, const LoginScreen(), textScale: viewport.scale);
+        _expectNeighborhoodLogo(tester, 45);
         await tester.ensureVisible(find.byKey(const ValueKey('login_submit')));
         expect(find.byKey(const ValueKey('login_email')), findsOneWidget);
         expect(_button(tester, 'login_submit').onPressed, isNotNull);
@@ -604,6 +618,7 @@ void main() {
 
         await _screen(tester, const RegisterScreen(),
             textScale: viewport.scale);
+        _expectNeighborhoodLogo(tester, 45);
         await tester
             .ensureVisible(find.byKey(const ValueKey('register_submit')));
         expect(find.byKey(const ValueKey('register_phone')), findsOneWidget);
@@ -614,6 +629,7 @@ void main() {
         SharedPreferences.setMockInitialValues(_session());
         await _screen(tester, const DashboardScreen(),
             textScale: viewport.scale);
+        _expectNeighborhoodLogo(tester, 38);
         expect(find.byType(DashboardScreen), findsOneWidget);
         expect(find.text('Pohon tumbang di gerbang'), findsWidgets);
         expect(find.byKey(const ValueKey('dashboard-error')), findsNothing);

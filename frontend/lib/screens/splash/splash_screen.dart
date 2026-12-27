@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/nexus_guard_theme.dart';
+import '../../widgets/neighborhood_logo.dart';
 import '../auth/login_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../../services/auth_service.dart';
@@ -38,7 +39,7 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.shield, size: 80, color: Colors.white),
+            NeighborhoodLogo(size: 80),
             SizedBox(height: 16),
             Text('KomplekGuard AI',
                 style: TextStyle(
