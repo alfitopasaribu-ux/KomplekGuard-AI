@@ -91,6 +91,7 @@ function combineEvidence(assessment, photo, context = {}) {
     riskReason += ' Foto belum cukup jelas untuk memastikan isi laporan.';
   }
   return { summary, riskLevel, urgency, riskReason, recommendedAction,
+    provisional: review || assessment?.provisional === true,
     photoReview: { ...photo, provisional: review, needsReview: review } };
 }
 module.exports = { visualSchema, observation, combineEvidence };
