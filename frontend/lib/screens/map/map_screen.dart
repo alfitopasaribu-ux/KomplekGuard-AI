@@ -552,8 +552,7 @@ class _MapScreenState extends State<MapScreen> {
                 ]),
                 const SizedBox(height: 13),
                 Wrap(spacing: 7, runSpacing: 7, children: [
-                  _badge(incident.riskLabel, incident.color,
-                      Icons.shield_outlined),
+                  _badge('Risiko: ${incident.riskLabel}', incident.color, null),
                   _badge(
                       incident.statusLabel,
                       incident.data['status'] == 'DIPROSES'
@@ -630,7 +629,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _badge(String label, Color color, IconData icon,
+  Widget _badge(String label, Color color, IconData? icon,
           {double iconSize = 13}) =>
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -638,8 +637,10 @@ class _MapScreenState extends State<MapScreen> {
             color: color.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(20)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: iconSize, color: color),
-          const SizedBox(width: 5),
+          if (icon != null) ...[
+            Icon(icon, size: iconSize, color: color),
+            const SizedBox(width: 5),
+          ],
           Text(label, style: _text(11, color: color, weight: FontWeight.w700)),
         ]),
       );

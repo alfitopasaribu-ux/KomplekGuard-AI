@@ -1,17 +1,17 @@
 import 'api_service.dart';
 
 class AiService {
+  // The server reads the saved title, category, description and attachment.
   static Future<Map<String, dynamic>> fullAnalysis({
     required String alertId,
-    required String category,
-    String? customCategory,
-    required String description,
-  }) async {
-    return await ApiService.post('/ai/full-analysis', {
+    bool analyzePhoto = false,
+    String? credentialPhoto,
+  }) {
+    return ApiService.post('/ai/full-analysis', {
       'alertId': alertId,
-      'category': category,
-      'customCategory': customCategory,
-      'description': description,
-    });
+      if (analyzePhoto) 'analyzePhoto': true,
+      if (analyzePhoto && credentialPhoto != null)
+        'credentialPhoto': credentialPhoto,
+    }).timeout(const Duration(seconds: 28));
   }
 }

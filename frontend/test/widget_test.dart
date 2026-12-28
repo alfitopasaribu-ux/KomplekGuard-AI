@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/core/constants/app_constants.dart';
 import 'package:frontend/core/theme/nexus_guard_theme.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/ai_service.dart';
 import 'package:frontend/screens/alerts/alert_detail_screen.dart';
 import 'package:frontend/screens/alerts/create_alert_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
@@ -565,6 +566,48 @@ void main() {
       }));
     });
   }
+
+  testWidgets('source file only accompanies an explicit photo review', (tester) async {
+    await _withApi(tester, (requests) async {
+      await AiService.fullAnalysis(alertId: 'a', credentialPhoto: 'private');
+      await AiService.fullAnalysis(alertId: 'a', analyzePhoto: true, credentialPhoto: 'signed');
+      expect(jsonDecode(requests.first.body), {'alertId': 'a'});
+      expect(jsonDecode(requests.last.body), {
+        'alertId': 'a', 'analyzePhoto': true, 'credentialPhoto': 'signed',
+      });
+    }, respond: (_) => _json({'success': true}));
+  });
+
+  testWidgets('report advice is text only and separates evidence from urgency', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(342, 760));
+    await _withApi(tester, (_) async {
+      await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'), textScale: 1.15);
+      for (final title in ['Analisis AI', 'Saran Tindakan', 'Pemeriksaan Foto',
+          'Alasan penilaian risiko', 'Urgensi penanganan: Darurat', 'Risiko: Tinggi']) {
+        expect(find.text(title, findRichText: true), findsOneWidget);
+      }
+      expect(find.textContaining('tanda visual'), findsOneWidget);
+      expect(find.textContaining('tampak berbeda'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('detail-ai-advice')),
+          matching: find.text('Pemeriksaan Foto')), findsOneWidget);
+      for (final icon in [Icons.smart_toy_outlined, Icons.verified_user_outlined,
+          Icons.camera_alt_outlined, Icons.shield_outlined]) {
+        expect(find.byIcon(icon), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }, respond: (_) => _json({'success': true, 'data': {
+      ..._alert(),
+      'photoUrl': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'aiSummaries': [{
+        'riskLevel': 'TINGGI', 'urgency': 'DARURAT',
+        'summary': 'Pohon menghalangi jalan.',
+        'riskReason': 'Dahan dapat menimpa pengguna jalan.',
+        'recommendedAction': 'Hindari lokasi dan hubungi petugas.',
+        'photoReview': {'origin': 'INDIKASI', 'match': 'BERBEDA'},
+      }],
+    }}));
+  });
 
   testWidgets('incident warns before approach and helpers opt in per response', (tester) async {
     SharedPreferences.setMockInitialValues(_session());

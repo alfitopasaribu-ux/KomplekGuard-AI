@@ -6,11 +6,12 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "build": "prisma generate",
-    "test": "node --test test/guardianVerify.test.js test/notifications.test.js",
+    "test": "node --test test/guardianVerify.test.js test/notifications.test.js test/incidentAnalysis.test.js",
     "seed": "node prisma/seed.js",
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@contentauth/c2pa-node": "0.12.5",
     "@prisma/client": "6.19.0",
     "@vercel/functions": "3.13.0",
     "axios": "^1.6.0",
@@ -21,6 +22,7 @@
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "sharp": "0.35.6",
     "web-push": "3.6.7"
   },
   "devDependencies": {
