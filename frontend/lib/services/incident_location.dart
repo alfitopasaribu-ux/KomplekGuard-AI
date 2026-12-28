@@ -1,3 +1,5 @@
+// ignore_for_file: curly_braces_in_flow_control_structures
+
 import 'package:geolocator/geolocator.dart';
 
 /// Keep a short, bounded sample for a stationary reporter. A manually selected
