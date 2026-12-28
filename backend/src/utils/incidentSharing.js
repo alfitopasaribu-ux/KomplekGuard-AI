@@ -1,3 +1,4 @@
+const { withAssessment } = require('./incidentAssessment');
 const { locationMeta } = require('./incidentLocation');
 const { findVerificationMap, verificationFor, residentAlertView } = require('./guardianVerify');
 
@@ -78,7 +79,9 @@ async function residentViews(db, alerts, viewer, details = false) {
         }
       }
     }
-    const view = residentAlertView(a, viewer, verificationFor(a.id, reviews), sharing);
+    const record = details && a.aiSummaries?.length
+      ? { ...a, aiSummaries: a.aiSummaries.map(withAssessment) } : a;
+    const view = residentAlertView(record, viewer, verificationFor(a.id, reviews), sharing);
     if (!view.locationApproximate) Object.assign(view, locationMeta(flags(log, a.userId)));
     return view;
   });
