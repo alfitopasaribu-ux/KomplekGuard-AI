@@ -7,41 +7,22 @@ function isOwner(req, alert) {
   return alert.userId === req.user.id;
 }
 
-async function reverseGeocodeAddress(latitude, longitude) {
+const { validPoint, resolveStreet, reportAddress, locationMeta } = require('../utils/incidentLocation');
+
+const previewLocation = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const { latitude, longitude } = req.body || {};
+  if (!validPoint(latitude, longitude)) return sendError(res, 'Koordinat tidak valid.', 400);
   try {
-    const lat = Number(latitude);
-    const lng = Number(longitude);
-
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      return null;
-    }
-
-    const url =
-      'https://nominatim.openstreetmap.org/reverse?format=jsonv2' +
-      '&lat=' + encodeURIComponent(lat) +
-      '&lon=' + encodeURIComponent(lng) +
-      '&zoom=18&addressdetails=1';
-
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'KomplekGuardAI/1.0',
-        'Accept': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const data = await response.json();
-    const displayName = data?.display_name?.toString().trim();
-
-    return displayName || null;
-  } catch (error) {
-    console.error('Reverse geocode failed:', error.message);
-    return null;
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { isActive: true } });
+    if (!user?.isActive) return sendError(res, 'Akses ditolak.', 403);
+    const street = await resolveStreet(latitude, longitude);
+    if (!street) return sendError(res, 'Nama jalan belum tersedia. Isi manual atau pakai koordinat.', 503);
+    return sendSuccess(res, 'Perkiraan alamat', street);
+  } catch (_) {
+    return sendError(res, 'Nama jalan belum tersedia.', 503);
   }
-}
+};
 
 const alertInclude = {
   user: {
@@ -148,14 +129,13 @@ const createAlert = async (req, res) => {
       description,
       latitude,
       longitude,
-      address,
       photoUrl,
     } = req.body;
 
-    if (!title || !description || latitude == null || longitude == null) {
+    if (!title || !description || !validPoint(latitude, longitude)) {
       return sendError(
         res,
-        'Judul, deskripsi, latitude, dan longitude wajib diisi',
+        'Periksa judul, deskripsi dan koordinat lokasi kejadian.',
         400
       );
     }
@@ -170,12 +150,7 @@ const createAlert = async (req, res) => {
       return sendError(res, 'User tidak ditemukan', 404);
     }
 
-    const osmAddress = await reverseGeocodeAddress(latitude, longitude);
-
-    const finalAddress =
-      address ||
-      osmAddress ||
-      `Koordinat: ${latitude}, ${longitude}`;
+    const finalAddress = await reportAddress(req.body);
 
     const alert = await prisma.$transaction(async tx => {
       const alert = await tx.alert.create({
@@ -207,7 +182,7 @@ const createAlert = async (req, res) => {
 
     background(() => broadcast(prisma, alert, 'ALERT_NEW'));
     return sendSuccess(res, 'Alert berhasil dibuat', {
-      ...alert, verificationStatus: 'BELUM_DIVERIFIKASI',
+      ...alert, ...locationMeta(req.body), verificationStatus: 'BELUM_DIVERIFIKASI',
       verifiedAt: null, locationApproximate: false,
     }, 201);
   } catch (e) {
@@ -372,6 +347,7 @@ const deleteAlert = async (req, res) => {
 };
 
 module.exports = {
+  previewLocation,
   getAlerts,
   getActiveAlerts,
   getAlertHistory,

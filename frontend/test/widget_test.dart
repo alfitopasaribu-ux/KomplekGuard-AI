@@ -485,19 +485,39 @@ void main() {
       await _tap(tester, 'create_next');
       await tester.enterText(find.byKey(const Key('create_latitude')), '-8.650123');
       await tester.enterText(find.byKey(const Key('create_longitude')), '115.21678');
+      await _frames(tester);
+      await _tap(tester, 'create_check_street');
+      expect(find.text('Jalan Peta'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('create_latitude')), '-8.650124');
+      await _frames(tester);
+      expect(find.text('Jalan Peta'), findsNothing);
+      await tester.enterText(find.byKey(const Key('create_street')), 'Jalan Koreksi');
+      await tester.enterText(find.byKey(const Key('create_landmark')), 'Lantai 2');
+      await _frames(tester);
       await _tap(tester, 'create_location_confirm');
       await _tap(tester, 'create_next');
       expect(find.text('Berbagi dengan warga'), findsOneWidget);
       await _tap(tester, 'share-location');
       await _tap(tester, 'share-profile');
       await _tap(tester, 'create_submit');
-      final payload = jsonDecode(requests.singleWhere((r) => r.method == 'POST').body);
+      final preview = requests.singleWhere((r) => r.url.path.endsWith('/alerts/location-preview'));
+      expect(jsonDecode(preview.body), {'latitude': -8.650123, 'longitude': 115.21678});
+      final payload = jsonDecode(requests.singleWhere(
+          (r) => r.method == 'POST' && r.url.path.endsWith('/alerts')).body);
       expect(payload['shareLocation'], true);
       expect(payload['shareProfile'], true);
       expect(payload['shareEvidence'], isNull);
-      expect(payload['latitude'], -8.650123);
+      expect(payload['latitude'], -8.650124);
+      expect(payload['longitude'], 115.21678);
+      expect(payload['locationSource'], 'manual');
+      expect(payload['locationAccuracyMeters'], isNull);
+      expect(payload['address'], 'Jalan Koreksi');
+      expect(payload['landmark'], 'Lantai 2');
       expect(tester.takeException(), isNull);
     }, respond: (request) {
+      if (request.url.path.endsWith('/alerts/location-preview')) {
+        return _json({'success': true, 'data': {'address': 'Jalan Peta', 'hasStreet': true}});
+      }
       if (request.url.path.endsWith('/categories')) {
         return _json({'success': true, 'data': [{'id': 'tree', 'name': 'Pohon tumbang'}]});
       }

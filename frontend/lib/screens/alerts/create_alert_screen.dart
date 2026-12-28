@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -13,6 +15,8 @@ import '../../services/api_service.dart';
 import '../../services/safety_ai_service.dart';
 import '../../services/voice_service.dart';
 import '../../widgets/incident_sharing.dart';
+import '../../widgets/incident_pin_picker.dart';
+import '../../services/incident_location.dart';
 
 class CreateAlertScreen extends StatefulWidget {
   const CreateAlertScreen({super.key});
@@ -28,6 +32,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
 
   final _detailKey = GlobalKey<FormState>();
   final _locationKey = GlobalKey<FormState>();
+  final _scroll = ScrollController();
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _customCtrl = TextEditingController();
@@ -46,7 +51,17 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   bool _shareLocation = false;
   bool _shareProfile = false;
   bool _shareEvidence = false;
-  String _locationSource = 'Koordinat manual';
+  final _streetCtrl = TextEditingController();
+  final _landmarkCtrl = TextEditingController();
+  String _source = 'manual';
+  double? _accuracy;
+  Timer? _readingTimer;
+  StreamSubscription<Position>? _subscription;
+  int _readingId = 0;
+  int _lookupId = 0;
+  String? _streetMessage;
+  bool _checkingStreet = false;
+  bool _streetReviewed = false;
   String? _categoryError;
   String? _locationError;
   String? _locationValidation;
@@ -75,12 +90,16 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   void initState() {
     super.initState();
     _loadCategories();
-    _getLocation();
   }
 
   @override
   void dispose() {
     unawaited(VoiceService.instance.cancel().catchError((Object _) {}));
+    _stopReading();
+    _invalidateStreet();
+    _scroll.dispose();
+    _streetCtrl.dispose();
+    _landmarkCtrl.dispose();
     _titleCtrl.dispose();
     _descCtrl.dispose();
     _customCtrl.dispose();
@@ -120,45 +139,162 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     }
   }
 
+  LatLng? get _point => _coordinatesValid
+      ? LatLng(_coordinate(_latitudeCtrl.text)!, _coordinate(_longitudeCtrl.text)!)
+      : null;
+
+  String get _locationSource => incidentSource({
+    'locationSource': _source,
+    'locationAccuracyMeters': _accuracy,
+  }) ?? 'Koordinat manual';
+
+  void _stopReading() {
+    _readingId++;
+    _readingTimer?.cancel();
+    _readingTimer = null;
+    unawaited(_subscription?.cancel().catchError((Object _) {}));
+    _subscription = null;
+    _gettingLocation = false;
+  }
+
+  void _invalidateStreet() {
+    _lookupId++;
+    _checkingStreet = false;
+    _streetMessage = null;
+  }
+
+  void _pointChanged(String source, [double? accuracy]) {
+    _locationConfirmed = false;
+    _locationValidation = null;
+    _locationError = null;
+    _source = source;
+    _accuracy = accuracy;
+    _invalidateStreet();
+    _streetCtrl.clear();
+    _streetReviewed = false;
+  }
+
   Future<void> _getLocation() async {
-    if (_gettingLocation || _locked) return;
+    if (_gettingLocation || _locked || _step != 1) return;
+    final id = ++_readingId;
+    final best = IncidentFix();
+    bool current() => mounted && id == _readingId && _step == 1;
     setState(() {
+      _invalidateStreet();
       _gettingLocation = true;
       _locationConfirmed = false;
       _locationError = null;
       _locationValidation = null;
     });
-    try {
-      final permission = await Geolocator.requestPermission();
-      if (!mounted) return;
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        setState(() => _locationError =
-            'Izin lokasi tidak diberikan. Izinkan GPS atau isi koordinat kejadian secara manual.');
-        return;
-      }
-      final position = await Geolocator.getCurrentPosition()
-          .timeout(const Duration(seconds: 20));
-      if (!mounted) return;
-      if (!position.latitude.isFinite ||
-          !position.longitude.isFinite ||
-          position.latitude.abs() > 90 ||
-          position.longitude.abs() > 180) {
-        throw const FormatException('Koordinat tidak valid');
-      }
+
+    void finish([String? error]) {
+      if (!current()) return;
       setState(() {
-        _latitudeCtrl.text = position.latitude.toStringAsFixed(7);
-        _longitudeCtrl.text = position.longitude.toStringAsFixed(7);
-        _locationSource = 'GPS perangkat';
+        _stopReading();
+        if (!best.hasPoint) {
+          _locationError = error ?? (_coordinatesValid
+              ? 'Belum mendapat titik baru. Periksa kembali titik sebelumnya.'
+              : 'Lokasi belum ditemukan. Pilih titik di peta atau isi koordinat.');
+        }
       });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _locationError =
-            'GPS belum tersedia. Coba lagi atau isi koordinat kejadian secara manual.');
-      }
-    } finally {
-      if (mounted) setState(() => _gettingLocation = false);
     }
+
+    void fail(Object error) => finish(error is PermissionDeniedException
+        ? 'Izin lokasi belum diberikan. Pilih titik di peta atau izinkan akses lokasi.'
+        : null);
+
+    _readingTimer = Timer(const Duration(seconds: 12), finish);
+    try {
+      // On web, watchPosition itself prompts. A separate permission request
+      // can perform a second, low-accuracy location read.
+      if (!kIsWeb) {
+        final permission = await Geolocator.requestPermission();
+        if (!current()) return;
+        if (permission == LocationPermission.denied ||
+            permission == LocationPermission.deniedForever) {
+          finish('Izin lokasi belum diberikan. Pilih titik di peta atau isi koordinat.');
+          return;
+        }
+      }
+      _subscription = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, distanceFilter: 0),
+      ).listen((p) {
+        if (!current()) return;
+        if (best.consider(p, DateTime.now())) {
+          setState(() {
+            _pointChanged('device', best.accuracy);
+            _latitudeCtrl.text = p.latitude.toStringAsFixed(7);
+            _longitudeCtrl.text = p.longitude.toStringAsFixed(7);
+          });
+        }
+        if (best.sufficient) finish();
+      }, onError: fail, onDone: finish);
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  Future<void> _showPin() async {
+    if (_locked) return;
+    FocusScope.of(context).unfocus();
+    setState(_stopReading);
+    final original = _point;
+    final picked = await Navigator.push<LatLng>(context, MaterialPageRoute(
+      builder: (_) => IncidentPinPicker(point: original, radius: _accuracy),
+    ));
+    if (!mounted || _step != 1 || picked == null || picked == original) return;
+    setState(() {
+      _pointChanged('pin');
+      _latitudeCtrl.text = picked.latitude.toStringAsFixed(7);
+      _longitudeCtrl.text = picked.longitude.toStringAsFixed(7);
+    });
+  }
+
+  Future<void> _checkStreet() async {
+    final p = _point;
+    if (_locked || p == null || _checkingStreet) return;
+    final id = ++_lookupId;
+    setState(() {
+      _stopReading();
+      _checkingStreet = true;
+      _streetMessage = null;
+      _locationConfirmed = false;
+    });
+    String? label;
+    bool street = false;
+    try {
+      final result = await ApiService.post('/alerts/location-preview', {
+        'latitude': p.latitude, 'longitude': p.longitude,
+      }).timeout(const Duration(seconds: 6));
+      final data = result['data'];
+      if (result['success'] == true && data is Map && data['address'] is String) {
+        label = data['address'] as String;
+        street = data['hasStreet'] == true;
+      }
+    } catch (_) {
+      // Network failures must not prevent reporting.
+    }
+    if (!mounted || id != _lookupId || _step != 1) return;
+    setState(() {
+      _checkingStreet = false;
+      _streetReviewed = true;
+      if (label != null && label.isNotEmpty) {
+        _streetCtrl.text = label;
+        _streetMessage = street
+            ? 'Perkiraan dari OpenStreetMap. Koreksi jika nama jalan keliru.'
+            : 'Hanya wilayah yang ditemukan. Tambahkan nama jalan jika diketahui.';
+      } else {
+        _streetMessage = 'Nama jalan belum ditemukan. Isi manual atau lanjutkan dengan titik dan patokan.';
+      }
+    });
+  }
+
+  void _editAddress(String _) {
+    setState(() {
+      _invalidateStreet();
+      _streetReviewed = true;
+      _locationConfirmed = false;
+    });
   }
 
   double? _coordinate(String text) =>
@@ -182,9 +318,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
 
   void _locationChanged(String _) {
     setState(() {
-      _locationConfirmed = false;
-      _locationValidation = null;
-      _locationSource = 'Koordinat manual';
+      _stopReading();
+      _pointChanged('manual');
     });
   }
 
@@ -197,6 +332,11 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     if (mounted) setState(() => _voiceListening = false);
   }
 
+  void _showStepStart() {
+    FocusScope.of(context).unfocus();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
   Future<void> _next() async {
     if (_busy || _creationAcknowledged) return;
     setState(() => _error = null);
@@ -204,7 +344,10 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       if (!(_detailKey.currentState?.validate() ?? false)) return;
       if (_selectedCategoryId == null || _categoryLoading) return;
       await _stopVoice();
-      if (mounted) setState(() => _step = 1);
+      if (!mounted) return;
+      _showStepStart();
+      setState(() => _step = 1);
+      if (!_coordinatesValid) unawaited(_getLocation());
     } else if (_step == 1) {
       if (_gettingLocation) return;
       final valid = _locationKey.currentState?.validate() ?? false;
@@ -212,8 +355,16 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         setState(() => _locationValidation = valid
             ? 'Centang konfirmasi bahwa lokasi sesuai kejadian.'
             : 'Periksa koordinat lokasi kejadian.');
+        FocusScope.of(context).unfocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _step == 1 && _scroll.hasClients) {
+            _scroll.animateTo(_scroll.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+          }
+        });
         return;
       }
+      _showStepStart();
       setState(() {
         _locationValidation = null;
         _shareLocation = _shareProfile = _shareEvidence = false;
@@ -227,7 +378,10 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     if (_creationAcknowledged) {
       _finish();
     } else if (_step > 0) {
+      _showStepStart();
       setState(() {
+        _stopReading();
+        _invalidateStreet();
         _step--;
         _error = null;
       });
@@ -279,6 +433,11 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         'customCategory': _isLainnya ? _customCtrl.text.trim() : null,
         'latitude': _coordinate(_latitudeCtrl.text)!,
         'longitude': _coordinate(_longitudeCtrl.text)!,
+        'locationSource': _source,
+        if (_accuracy != null) 'locationAccuracyMeters': _accuracy!.ceil(),
+        if (_streetCtrl.text.trim().isNotEmpty) 'address': _streetCtrl.text.trim(),
+        if (_streetReviewed) 'streetReviewed': true,
+        if (_landmarkCtrl.text.trim().isNotEmpty) 'landmark': _landmarkCtrl.text.trim(),
         if (_shareLocation) 'shareLocation': true,
         if (_shareProfile) 'shareProfile': true,
         if (_shareEvidence) 'shareEvidence': true,
@@ -543,6 +702,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         body: SafeArea(
           child: SingleChildScrollView(
             key: const Key('create_scroll'),
+            controller: _scroll,
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
             child: Center(
               child: ConstrainedBox(
@@ -1163,8 +1323,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     return _section(
       icon: Icons.location_on_outlined,
       title: 'Lokasi Kejadian',
-      subtitle: 'Gunakan GPS jika berada di lokasi. Jika tidak, isi koordinat '
-          'lokasi kejadian yang sebenarnya.',
+      subtitle: 'Periksa posisi HP. Kalau kejadian berada di tempat lain, '
+          'pilih titiknya di peta atau isi koordinat.',
       child: Form(
         key: _locationKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -1197,10 +1357,34 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                 ],
               ),
             ),
+            if (_coordinatesValid) ...[
+              const SizedBox(height: 8),
+              Text(_locationSource, style: const TextStyle(
+                color: NexusGuard.slate, fontSize: 13, fontWeight: FontWeight.w700)),
+              if (_source == 'device' && (_accuracy == null || _accuracy! > 25))
+                const Text('Titik HP bisa jauh dari lokasi kejadian. Cek pin dan tambahkan patokan.',
+                  style: TextStyle(color: Color(0xff994708), fontSize: 12)),
+            ],
+            if (_gettingLocation) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(color: NexusGuard.emerald),
+              const SizedBox(height: 6),
+              const Text('Mencari titik terbaik, maksimal 12 detik.',
+                style: TextStyle(color: NexusGuard.muted, fontSize: 12)),
+            ],
             const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('create_location_map'),
+              style: FilledButton.styleFrom(backgroundColor: NexusGuard.emerald,
+                minimumSize: const Size(0, 46)),
+              onPressed: _locked ? null : _showPin,
+              icon: const Icon(Icons.map_outlined, size: 20),
+              label: Text(_coordinatesValid ? 'Lihat peta & koreksi pin' : 'Pilih titik di peta'),
+            ),
+            const SizedBox(height: 6),
             OutlinedButton.icon(
               key: const Key('create_location_retry'),
-              onPressed: _gettingLocation || _locked ? null : _getLocation,
+              onPressed: _locked ? null : _gettingLocation ? () => setState(_stopReading) : _getLocation,
               icon: _gettingLocation
                   ? const SizedBox(
                       width: 18,
@@ -1209,8 +1393,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                     )
                   : const Icon(Icons.gps_fixed_rounded, size: 20),
               label: Text(_gettingLocation
-                  ? 'Mengambil lokasi...'
-                  : 'Gunakan Lokasi Perangkat'),
+                  ? 'Hentikan pencarian'
+                  : 'Gunakan lokasi HP'),
             ),
             if (_locationError != null) ...[
               const SizedBox(height: 12),
@@ -1246,6 +1430,39 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               validator: (value) => _validateCoordinate(value, latitude: false),
               onChanged: _locationChanged,
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('create_check_street'),
+              onPressed: _locked || !_coordinatesValid || _checkingStreet ? null : _checkStreet,
+              icon: const Icon(Icons.travel_explore_outlined, size: 20),
+              label: Text(_checkingStreet ? 'Mencari nama jalan…' : 'Cek nama jalan'),
+            ),
+            const SizedBox(height: 5),
+            Text(_streetMessage ?? 'Nama jalan dari OpenStreetMap bisa meleset. Periksa atau isi sendiri.',
+              style: const TextStyle(fontSize: 12, height: 1.4, color: NexusGuard.muted)),
+            const SizedBox(height: 15),
+            TextFormField(
+              key: const Key('create_street'),
+              controller: _streetCtrl,
+              maxLength: 320, minLines: 1, maxLines: 4,
+              enabled: !_locked && _coordinatesValid,
+              onChanged: _editAddress,
+              onTap: () {
+                if (_gettingLocation) setState(_stopReading);
+              },
+              decoration: _fieldDecoration(label: 'Jalan / wilayah (opsional)',
+                icon: Icons.signpost_outlined).copyWith(counterText: ''),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const Key('create_landmark'),
+              controller: _landmarkCtrl,
+              maxLength: 140, minLines: 1, maxLines: 3, enabled: !_locked,
+              decoration: _fieldDecoration(label: 'Patokan (opsional)',
+                icon: Icons.door_front_door_outlined,
+                helper: 'Contoh: lantai 2, pintu samping').copyWith(helperMaxLines: 2),
+              onChanged: (_) => setState(() => _locationConfirmed = false),
+            ),
             const SizedBox(height: 10),
             Material(color: Colors.transparent, child: CheckboxListTile(
               key: const Key('create_location_confirm'),
@@ -1261,9 +1478,11 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                 'Sumber: $_locationSource',
                 style: const TextStyle(fontSize: 11, color: NexusGuard.muted),
               ),
-              onChanged: _locked || _gettingLocation
+              onChanged: _locked || !_coordinatesValid
                   ? null
                   : (value) => setState(() {
+                        _stopReading();
+                        _invalidateStreet();
                         _locationConfirmed = value ?? false;
                         _locationValidation = null;
                       }),
@@ -1295,7 +1514,13 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
           _reviewItem('Judul laporan', _titleCtrl.text.trim()),
           _reviewItem('Deskripsi', _descCtrl.text.trim()),
           _reviewItem('Lokasi terkonfirmasi',
-              '${_latitudeCtrl.text.trim()}, ${_longitudeCtrl.text.trim()}'),
+              '${_latitudeCtrl.text.trim()}, ${_longitudeCtrl.text.trim()}\n$_locationSource'),
+          if (_streetCtrl.text.trim().isNotEmpty)
+            _reviewItem('Jalan / wilayah', _streetCtrl.text.trim())
+          else if (!_streetReviewed)
+            _reviewItem('Jalan / wilayah', 'Sistem akan mencari perkiraan alamat saat dikirim. Kembali untuk memeriksa nama jalan.'),
+          if (_landmarkCtrl.text.trim().isNotEmpty)
+            _reviewItem('Patokan', _landmarkCtrl.text.trim()),
           if (_photoBytes != null) ...[
             const Text('Foto kejadian',
                 style: TextStyle(color: NexusGuard.muted, fontSize: 12)),
@@ -1319,7 +1544,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
           ShareOption(
             key: const Key('share-location'),
             title: 'Bagikan titik persis kejadian',
-            description: 'Warga dapat melihat alamat kejadian dan titik persis di peta selama laporan aktif atau diproses. Jika tidak dicentang, warga melihat area perkiraan.',
+            description: 'Warga dapat melihat titik yang Anda konfirmasi, alamat kejadian dan patokan selama laporan aktif atau diproses. Jika tidak dicentang, warga melihat area perkiraan.',
             value: _shareLocation,
             onChanged: _busy ? null : (v) => setState(() => _shareLocation = v),
           ),

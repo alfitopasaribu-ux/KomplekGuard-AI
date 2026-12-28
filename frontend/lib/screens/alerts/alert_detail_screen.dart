@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../services/incident_location.dart';
+
 import '../../widgets/safety_response_text.dart';
 import '../../widgets/guardian_verification_badge.dart';
 import '../../widgets/incident_sharing.dart';
@@ -884,6 +886,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                               ? '${alert['latitude']}, ${alert['longitude']}'
                               : 'Koordinat belum tersedia',
                       style: _text(size: 11, color: NexusGuard.muted)),
+                  if (validCoordinates && incidentSource(alert) != null) ...[
+                    const SizedBox(height: 4),
+                    Text(incidentSource(alert)!,
+                        style: _text(size: 12, color: NexusGuard.slate)),
+                  ],
                 ])),
             if (approximate)
               const Icon(Icons.info_outline_rounded,

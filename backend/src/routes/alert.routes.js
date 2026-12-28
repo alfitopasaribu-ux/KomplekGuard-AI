@@ -1,6 +1,7 @@
 ﻿const router = require('express').Router();
 
 const {
+  previewLocation,
   getAlerts,
   getActiveAlerts,
   getAlertHistory,
@@ -15,6 +16,7 @@ const { authMiddleware } = require('../middleware/auth.middleware');
 router.get('/', authMiddleware, getAlerts);
 router.get('/active', authMiddleware, getActiveAlerts);
 router.get('/history', authMiddleware, getAlertHistory);
+router.post('/location-preview', authMiddleware, previewLocation);
 router.post('/', authMiddleware, createAlert);
 router.get('/:id', authMiddleware, getAlertById);
 

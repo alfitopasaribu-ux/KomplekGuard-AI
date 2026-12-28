@@ -138,3 +138,65 @@ test('a reply opt-in cannot be reused for another response, even by the same per
   assert.equal(view.responses[0].user.sharedProfile, true);
   assert.equal(view.responses[1].user.phone, undefined);
 });
+
+const { streetLabel, validPoint, reportAddress, locationMeta } = require('../src/utils/incidentLocation');
+
+test('only valid coordinates are accepted, including points on the equator', () => {
+  assert.equal(validPoint(0, 0), true);
+  assert.equal(validPoint('-8.7000123', '115.2233445'), true);
+  for (const bad of ['', ' ', 'Infinity', null, undefined, true, [], {}, NaN, 91, -95]) {
+    assert.equal(validPoint(bad, 115), false);
+  }
+  assert.equal(validPoint(-8, -181), false);
+});
+
+test('street preview omits nearby businesses and distinguishes an area from a street', () => {
+  const address = { amenity: 'Toko terdekat', road: 'Gang Contoh', suburb: 'Pemogan',
+    city_district: 'Denpasar Selatan', city: 'Denpasar', state: 'Bali' };
+  assert.deepEqual(streetLabel({ address }), {
+    address: 'Gang Contoh, Pemogan, Denpasar Selatan, Denpasar, Bali', hasStreet: true,
+  });
+  assert.deepEqual(streetLabel({ address: { village: 'Uji', town: 'Uji' } }),
+    { address: 'Uji', hasStreet: false });
+  assert.equal(streetLabel({ address: { shop: 'Toko' } }), null);
+});
+
+test('corrected streets and landmarks never change the saved coordinates or profile', async () => {
+  const pt = Object.freeze({ latitude: -8.6234567, longitude: 115.2314567 });
+  const noLookup = () => assert.fail('a reviewed street must not be overwritten');
+  assert.equal(await reportAddress({ ...pt, address: 'Gang Uji', landmark: '  Pintu\n samping ' }, noLookup),
+    'Gang Uji\nPatokan: Pintu samping');
+  assert.equal(await reportAddress({ ...pt, streetReviewed: true }, noLookup),
+    'Koordinat: -8.6234567, 115.2314567');
+  assert.equal(await reportAddress({ ...pt, landmark: 'Lantai 2' }, async () => null),
+    'Koordinat: -8.6234567, 115.2314567\nPatokan: Lantai 2');
+  assert.equal(await reportAddress(pt, async () => ({address: 'Gang Uji'})), 'Gang Uji');
+});
+
+test('manual points never claim device precision and malformed estimates are ignored', () => {
+  for (const locationSource of ['manual', 'pin']) {
+    assert.deepEqual(locationMeta({ locationSource, locationAccuracyMeters: 1 }), { locationSource });
+  }
+  for (const m of [-1, 0, null, '7', Infinity, NaN]) {
+    assert.deepEqual(locationMeta({ locationSource: 'device', locationAccuracyMeters: m }), { locationSource: 'device' });
+  }
+  assert.deepEqual(locationMeta({}), {});
+});
+
+test('device radius and landmark follow location consent on both map and detail', async () => {
+  const record = { ...incident, address: 'Gang Uji\nPatokan: Lantai 2' };
+  const meta = { locationSource: 'device', locationAccuracyMeters: 5.2 };
+  for (const details of [false, true]) {
+    for (const shareLocation of [false, true]) {
+      const log = sharingLog(record, { ...meta, shareLocation, landmark: 'Lantai 2' });
+      assert.ok(!log.description.includes('Lantai 2'));
+      const [result] = await residentViews(mock([log]), [record], viewer, details);
+      assert.equal(result.locationApproximate, !shareLocation);
+      assert.equal(result.locationAccuracyMeters, shareLocation ? 6 : undefined);
+      assert.equal(result.locationSource, shareLocation ? 'device' : undefined);
+      assert.equal(result.address.includes('Lantai 2'), shareLocation);
+      const [owner] = await residentViews(mock([log]), [record], { id: record.userId }, details);
+      assert.equal(owner.locationAccuracyMeters, 6);
+    }
+  }
+});

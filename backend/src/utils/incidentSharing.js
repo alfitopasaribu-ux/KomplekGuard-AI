@@ -1,3 +1,4 @@
+const { locationMeta } = require('./incidentLocation');
 const { findVerificationMap, verificationFor, residentAlertView } = require('./guardianVerify');
 
 // Store only the submitter's choices. Never copy contact details into the audit trail.
@@ -6,7 +7,7 @@ const reply = id => 'SHARE_RESPONSE:' + id;
 function sharingLog(record, input, response = false) {
   const profile = input.shareProfile === true;
   const flags = response ? { profile } : {
-    profile, point: input.shareLocation === true, evidence: input.shareEvidence === true,
+    ...locationMeta(input), profile, point: input.shareLocation === true, evidence: input.shareEvidence === true,
   };
   return { userId: record.userId, action: (response ? reply : incident)(record.id),
     description: JSON.stringify(flags) };
@@ -77,7 +78,9 @@ async function residentViews(db, alerts, viewer, details = false) {
         }
       }
     }
-    return residentAlertView(a, viewer, verificationFor(a.id, reviews), sharing);
+    const view = residentAlertView(a, viewer, verificationFor(a.id, reviews), sharing);
+    if (!view.locationApproximate) Object.assign(view, locationMeta(flags(log, a.userId)));
+    return view;
   });
 }
 

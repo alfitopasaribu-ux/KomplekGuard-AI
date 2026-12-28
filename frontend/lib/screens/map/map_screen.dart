@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../../services/incident_location.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -287,6 +289,13 @@ class _MapScreenState extends State<MapScreen> {
                     tileProvider: _tileProvider,
                     maxNativeZoom: 19,
                   ),
+                  if (_selected case final selected?)
+                    if (incidentRadius(selected.data) case final meters? when meters <= 1000)
+                      CircleLayer(circles: [
+                        CircleMarker(point: selected.point, radius: meters,
+                            useRadiusInMeter: true, color: const Color(0x28107768),
+                            borderColor: NexusGuard.emerald, borderStrokeWidth: 1.5),
+                      ]),
                   MarkerLayer(markers: _incidents.map(_marker).toList()),
                 ],
               )),
@@ -374,6 +383,8 @@ class _MapScreenState extends State<MapScreen> {
     final selected = incident.id == _selectedId;
     return Marker(
       point: incident.point,
+      // Align the tip of the pin with the coordinate, not its bounding box.
+      alignment: const Alignment(0, -0.61),
       width: 62,
       height: 68,
       child: Semantics(
@@ -524,12 +535,14 @@ class _MapScreenState extends State<MapScreen> {
                           Text('Jangan mendekati lokasi. Tunggu konfirmasi admin.',
                               style: _text(11, color: const Color(0xff8e4100),
                                   weight: FontWeight.w700)),
+                        if (incidentSource(incident.data) case final label?)
+                          Text(label, style: _text(11, color: NexusGuard.slate)),
                         if (incident.approximate)
                           Text('Titik peta adalah perkiraan, bukan lokasi tepat.',
                             style: _text(10, color: NexusGuard.muted)),
                         const SizedBox(height: 4),
                         Text(incident.address,
-                            maxLines: 2,
+                            maxLines: 4,
                             overflow: TextOverflow.ellipsis,
                             style: _text(11, color: NexusGuard.muted)),
                       ])),
