@@ -323,7 +323,7 @@ test('no photo: a possible consequence with limited evidence is pending prompt r
   assert.equal(result.riskLevel,'SEDANG');
   assert.equal(result.urgency,'SEGERA');
   assert.equal(result.photoReview,null);
-  assert.match(result.riskReason,/memastikan skala/);
+  assert.match(result.riskReason,/ukuran api/);
   assert.equal(withAssessment({rawAiResponse:JSON.stringify({analysisVersion:4,...result})}).provisional,true);
 });
 for(const [description,level] of [
@@ -423,4 +423,28 @@ test('a generic incident heading leaves room for the more specific description',
     assert.equal(r.riskLevel,'SEDANG');
     assert.equal(r.provisional,true);
   }
+});
+test('a bare burn cannot be escalated by an inconsistent fire label alone',()=>{
+  const { bareWasteBurn } = require('../src/utils/incidentContext');
+  for (const description of [
+    'Saya melihat seseorang sedang membakar sampah di suatu area.',
+    'Warga melaporkan melihat seseorang sedang membakar sampah di suatu area. Potensi kebakaran dapat menimbulkan risiko bagi lingkungan sekitar.',
+    'Ada orang bakar sampah.',
+    'Sampah sedang dibakar.',
+  ]) {
+    const alert={...contextFixture(description),title:'Kebakaran'};
+    assert.equal(bareWasteBurn(reportInput(alert)),true);
+    for(const threat of ['API_AKTIF','LOKAL','BELUM_JELAS']) {
+      const r=raw({...potential,riskLevel:'TINGGI',threat},alert);
+      assert.deepEqual([r.riskLevel,r.urgency,r.provisional],['SEDANG','SEGERA',true]);
+    }
+  }
+  for (const description of ['Ada orang bakar sampah dekat tangki bensin.',
+      'Ada orang bakar sampah. Asap tebal memenuhi kamar.',
+      'Tidak ada orang bakar sampah.', 'Ada orang bakar sampah dan api menjalar.',
+      'Warga bakar sampah. Potensi ledakan di gudang.', 'Ada orang bakar sampah, anak sesak napas.']) {
+    assert.equal(bareWasteBurn(reportInput(contextFixture(description))),false);
+  }
+  const fire=raw(potential,contextFixture('Saya melihat asap dari pembakaran sampah. Api sudah menyambar dinding kayu dan terus meluas.'));
+  assert.equal(fire.riskLevel,'TINGGI');
 });

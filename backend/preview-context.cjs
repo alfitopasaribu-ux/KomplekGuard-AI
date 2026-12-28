@@ -19,6 +19,8 @@ if (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF ==
   ];
   (async()=>{
     for (const [label, description, category='Kebakaran',title=category] of cases) {
+      // Space out the fixed test cases to avoid bursts. No incident is created.
+      if (label !== 'sampah') await new Promise(resolve=>setTimeout(resolve,9000));
       const fixture={title,category:{name:category},description};
       let proof = '';
       try {

@@ -2,7 +2,7 @@ const { callGroq } = require('./groqClient');
 const { reviewPhoto } = require('./incidentPhoto');
 const { combineEvidence } = require('./visualEvidence');
 
-const { readContext } = require('./incidentContext');
+const { readContext, bareWasteBurn } = require('./incidentContext');
 const RISK = ['RENDAH', 'SEDANG', 'TINGGI', 'KRITIS'];
 const URGENCY = ['PANTAU', 'SEGERA', 'DARURAT'];
 const BASIS = ['LANGSUNG', 'POTENSI', 'BERAKHIR', 'TERBATAS'];
@@ -95,6 +95,14 @@ function interpret(raw, report, context = {}) {
 
   // Distinguish a possible consequence from an observed hazard. Never
   // cap an actual threat just because of its category.
+  if (!serious && threat !== 'JIWA' && riskLevel !== 'KRITIS' && bareWasteBurn(report)) {
+    return {
+      summary: 'Pelapor menyebut ada kegiatan pembakaran sampah.',
+      riskLevel: 'SEDANG', urgency: 'SEGERA', provisional: true,
+      riskReason: 'Laporan belum menjelaskan ukuran api, penyebaran asap, atau jarak dari orang dan bangunan. Petugas perlu memastikan kondisi di sekitar pembakaran.',
+      recommendedAction: 'Jaga jarak dan beri tahu petugas. Jika muncul bahaya langsung, hubungi layanan darurat dari tempat aman.',
+    };
+  }
   const possible = data.basis === 'POTENSI';
   const limited = data.basis === 'TERBATAS' || threat === 'BELUM_JELAS';
   const local = ['LOKAL', 'BELUM_JELAS'].includes(threat);

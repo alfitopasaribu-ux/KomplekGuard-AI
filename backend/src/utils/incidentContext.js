@@ -3,7 +3,7 @@
 // exposure, scale, context, and hazards not covered by these phrases.
 const normalize = s => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const uncertain = /\b(tidak|tak|belum|bukan|gak|nggak|ga|tanpa|takut|khawatir|dikhawatirkan|mungkin|kemungkinan|bisa|dapat|potensi|berpotensi|risiko|bila|kalau|jika|agar|supaya|jangan|andai|seandainya|misalnya|mencegah|apakah|latihan|simulasi|contoh|hoaks|palsu|kemarin|dulu|sebelumnya|tadi|sempat)\b/;
-const spread = /\b(?:api(?:nya)?\s+(?:(?:semakin|makin|terus|masih|mulai|sudah|telah|sedang|besar|yang|kembali|lagi)\s+){0,4}(?:membesar|menjalar|merambat|menyebar|meluas|meluap|berkobar|tak terkendali|tidak terkendali|belum terkendali)|kebakaran (?:masih |sedang )?(?:berlangsung|terjadi|meluas)|(?:rumah|gedung|bangunan) (?:sedang |masih |mulai )?terbakar)\b/;
+const spread = /\b(?:api(?:nya)?\s+(?:(?:semakin|makin|terus|masih|mulai|sudah|telah|sedang|besar|yang|kembali|lagi)\s+){0,4}(?:membesar|menjalar|merambat|merembet|menyambar|melalap|menyebar|meluas|meluap|berkobar|tak terkendali|tidak terkendali|belum terkendali)|kebakaran (?:masih |sedang )?(?:berlangsung|terjadi|meluas)|(?:rumah|gedung|bangunan) (?:sedang |masih |mulai )?terbakar)\b/;
 const trapped = /\b(?:orang|anak|bayi|warga|penghuni|lansia|korban|keluarga|saya|kami|dia) (?:yang |masih |sedang |ikut )*(?:terjebak|terperangkap|tertimbun)\b(?! (?:di |dalam )?(?:macet|kemacetan|antrean|penipuan|utang|hujan)\b)/;
 const assault = /\b(?:mengancam|menyerang|menodong|mengejar) (?:seorang |para )?(?:orang|warga|tetangga|saya|kami|anak|penghuni)\b/;
 const resolved = /\b(?:(?:sudah|telah|berhasil|kini) (?:benar-benar |sepenuhnya )?(?:padam|terkendali|dipadamkan|berakhir|ditangani|aman)|kejadian lama|foto lama)\b/;
@@ -47,4 +47,20 @@ function readContext(report) {
   return { fire, life, violence, ended: (ended || drill) && !life && !violence && !fire };
 }
 
-module.exports = { readContext };
+// A bare activity can be mistaken for a confirmed spreading fire even
+// when the model also says POTENSI. Match the entire observation, never
+// just the occurrence of "sampah". Unrecognized details keep full triage.
+function bareWasteBurn(report) {
+  const title = normalize(report.judul).replace(/[.!]+$/, '');
+  if (!/^(?:laporan )?(?:kebakaran(?: terjadi)?|pembakaran sampah|(?:orang )?(?:mem)?bakar sampah|warga)$/.test(title)) return false;
+  const [observation, ...rest] = normalize(report.deskripsi)
+    .split(/[.,;!?]+/).map(s => s.trim()).filter(Boolean);
+  if (!observation) return false;
+  const activity = /^(?:(?:saya|aku|kami|warga|pelapor|melaporkan|melihat|lihat|ada|terlihat|orang|seseorang|seorang|yang|sedang|lagi|hanya|cuma) )*(?:(?:mem|nge)?bakar sampah|pembakaran sampah|sampah (?:sedang )?dibakar)(?: di (?:suatu area|area tersebut))?$/;
+  if (!activity.test(observation)) return false;
+  // Generic possibilities are not evidence of exposure. A concrete object,
+  // person, change of state, negation or location removes this exception.
+  return rest.every(s => /^(?:potensi|kemungkinan|risiko|dapat|bisa) (?:kebakaran|dapat|bisa|menimbulkan|terjadi|risiko|bahaya|bagi|lingkungan|sekitar| )+$/.test(s));
+}
+
+module.exports = { readContext, bareWasteBurn };
