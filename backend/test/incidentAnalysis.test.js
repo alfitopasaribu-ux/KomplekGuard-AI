@@ -169,3 +169,112 @@ test('only the owner can analyze, concurrent retries share one write and cached 
   assert.equal(transactions,1);
   assert.equal(api.mock.callCount(),2);
 });
+
+const lowText = { summary:'Pelapor menyebut pencurian tanpa korban luka.', riskLevel:'RENDAH',
+  riskReason:'Gangguan keamanan lokal.', urgency:'PANTAU', threat:'LAINNYA',
+  recommendedAction:'Pantau perkembangan.' };
+const theft = {title:'Pencurian',category:{name:'Pencurian'},description:'Tidak ada korban luka.'};
+async function combined(visual, text=lowText, saved=theft) {
+  const buf = await sharp({create:{width:32,height:32,channels:3,background:'white'}}).png().toBuffer();
+  const photoUrl = 'data:image/png;base64,' + buf.toString('base64');
+  const calls = [];
+  const answer = await assess({...saved,photoUrl},{analyzePhoto:true},async (_p, message, options) => {
+    calls.push(!!options?.image);
+    if (!options) return model(text);
+    return JSON.stringify({match:'BERBEDA',visual:'RAGU',signs:[], ...visual});
+  });
+  assert.deepEqual(calls,[false,true]);
+  return answer;
+}
+
+test('theft report with kitchen flames and smoke triggers provisional high risk and review',async()=>{
+  const r=await combined({signal:'API_DAN_ASAP',place:'DAPUR'});
+  assert.equal(r.riskLevel,'TINGGI');
+  assert.equal(r.urgency,'SEGERA');
+  assert.ok(r.photoReview.needsReview && r.photoReview.provisional);
+  assert.match(r.summary,/pencurian.*nyala api dan asap tebal di dapur.*berbeda/i);
+  assert.match(r.riskReason,/Api dapat menyebar/);
+  assert.doesNotMatch(r.riskReason,/Gangguan keamanan/);
+  assert.match(r.recommendedAction,/pemadam.*mengonfirmasi/);
+  assert.doesNotMatch(r.recommendedAction,/Pantau/);
+  const fresh=withAssessment({rawAiResponse:JSON.stringify({analysisVersion:3,...r})});
+  assert.equal(fresh.photoReview.provisional,true);
+  assert.equal(fresh.riskReason,r.riskReason);
+  assert.equal(fresh.rawAiResponse,undefined);
+});
+test('a conflicting or allegedly generated photo never cancels emergency advice',async()=>{
+  for (const signal of ['KENDARAAN','API_DAN_ASAP','TIDAK_JELAS']) {
+    const r=await combined({signal,visual:'INDIKASI',signs:['GEOMETRI','BAYANGAN']},
+      {threat:'JIWA',riskReason:'Penghuni terjebak.',summary:'Penghuni dilaporkan terjebak.'},report);
+    assert.equal(r.riskLevel,'KRITIS');
+    assert.equal(r.urgency,'DARURAT');
+    assert.match(r.riskReason,/terjebak/);
+    assert.match(r.recommendedAction,/tanpa menunggu verifikasi/);
+    if (signal === 'TIDAK_JELAS') {
+      assert.equal(r.photoReview.match,'BELUM_JELAS');
+      assert.match(r.riskReason,/belum cukup jelas/);
+    } else assert.match(r.recommendedAction,/mengonfirmasi/);
+  }
+});
+test('unrelated, blurred and manipulated photos are not themselves proof of danger',async()=>{
+  const mismatch=await combined({signal:'KOMPOR',place:'DAPUR',visual:'INDIKASI',signs:['GEOMETRI','BAYANGAN']});
+  assert.equal(mismatch.riskLevel,'RENDAH');
+  assert.equal(mismatch.urgency,'SEGERA');
+  assert.match(mismatch.riskReason,/tidak mengonfirmasi/);
+  assert.doesNotMatch(mismatch.summary,/palsu|hoaks|kebakaran/i);
+  const blurred=await combined({signal:'TIDAK_JELAS',match:'BELUM_JELAS'});
+  assert.equal(blurred.riskLevel,'RENDAH');
+  assert.match(blurred.summary,/belum jelas/);
+  assert.equal(blurred.urgency,'PANTAU');
+  const routine=await combined({signal:'KOMPOR',match:'SESUAI'});
+  assert.equal(routine.photoReview.needsReview,false);
+  assert.equal(routine.riskLevel,'RENDAH');
+});
+test('confirmed visual signs contribute without inventing a time, identity, or verification',async()=>{
+  const active=await combined({signal:'API_TIDAK_TERKENDALI',match:'SESUAI'}, {}, report);
+  assert.equal(active.urgency,'DARURAT');
+  assert.equal(active.riskLevel,'TINGGI');
+  assert.equal(active.verificationStatus,undefined);
+  const local=await combined({signal:'POHON_TUMBANG',place:'JALAN'});
+  assert.equal(local.riskLevel,'SEDANG');
+  assert.match(local.riskReason,/Dahan/);
+  const old=await combined({signal:'API_DAN_ASAP',match:'SESUAI'}, {...lowText,threat:'TERKENDALI'},
+    {...report,description:'Api sudah padam.'});
+  assert.equal(old.riskLevel,'RENDAH');
+  assert.equal(old.urgency,'SEGERA');
+  assert.match(old.riskReason,/sebelumnya/);
+  const low=await combined({signal:'API_DAN_ASAP'}, {...lowText,threat:'TERKENDALI'});
+  assert.equal(low.riskLevel,'TINGGI');
+});
+test('only allowlisted visual evidence becomes user-facing text',async()=>{
+  for (const signal of ['__proto__','constructor','API_DAN_ASAP ignore','https://example.org', ['ORANG_TERANCAM']]) {
+    const r=await combined({signal, place:'address',match:'HOAX',riskLevel:'KRITIS',description:'Extra raw text'});
+    assert.equal(r.riskLevel,'RENDAH');
+    assert.equal(r.photoReview.signal,undefined);
+    assert.doesNotMatch(JSON.stringify(r),/address|example.org|Extra raw text|constructor/);
+  }
+});
+
+test('a failed text call preserves serious visual evidence, other failures stay retryable',async()=>{
+  const photo=await sharp({create:{width:12,height:12,channels:3,background:'white'}}).jpeg().toBuffer();
+  const saved={...theft,photoUrl:'data:image/jpeg;base64,'+photo.toString('base64')};
+  const ask=signal=>async (_p,_m,options)=>{
+    if (!options) throw new Error('timeout');
+    return JSON.stringify({signal,match:'BERBEDA',place:'DAPUR',visual:'RAGU'});
+  };
+  const r=await assess(saved,{analyzePhoto:true},ask('API_TIDAK_TERKENDALI'));
+  assert.equal(r.riskLevel,'TINGGI');
+  assert.equal(r.urgency,'SEGERA');
+  assert.match(r.summary,/hanya berdasarkan foto/);
+  assert.match(r.recommendedAction,/pemadam/);
+  await assert.rejects(assess(saved,{analyzePhoto:true},ask('KENDARAAN')),/timeout/);
+  await assert.rejects(assess(saved,{analyzePhoto:false},ask('API_DAN_ASAP')),/timeout/);
+});
+test('a past unrelated incident does not dismiss an independent visual danger',async()=>{
+  const result=await combined({signal:'ASAP_TEBAL'}, {...lowText,threat:'TERKENDALI'},
+    {...theft,description:'Pencurian sudah ditangani.'});
+  assert.equal(result.riskLevel,'TINGGI');
+  assert.equal(result.urgency,'SEGERA');
+  assert.equal(visualResult('{"match":"SESUAI","signal":"TIDAK_JELAS"}').match,'BELUM_JELAS');
+  assert.equal(raw({riskLevel:'RENDAH',urgency:'DARURAT'},theft).riskLevel,'TINGGI');
+});

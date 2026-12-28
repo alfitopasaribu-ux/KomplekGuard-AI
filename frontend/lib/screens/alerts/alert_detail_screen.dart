@@ -418,6 +418,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   String? get _risk =>
       _latestAi?['riskLevel']?.toString() ?? _alert?['riskLevel']?.toString();
 
+  bool get _provisionalRisk {
+    final review = _latestAi?['photoReview'];
+    return review is Map && review['provisional'] == true;
+  }
+
   String _riskLabel(String? risk) {
     switch (risk) {
       case 'RENDAH':
@@ -855,7 +860,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       Wrap(spacing: 8, runSpacing: 8, children: [
         _chip(_categoryName(alert), NexusGuard.emerald,
             icon: Icons.category_outlined),
-        _chip('Risiko: ${_riskLabel(_risk)}', _riskColor(_risk)),
+        _chip(_provisionalRisk
+            ? 'Risiko sementara: ${_riskLabel(_risk)}'
+            : 'Risiko: ${_riskLabel(_risk)}', _riskColor(_risk)),
       ]),
       const SizedBox(height: 12),
       Align(
@@ -915,6 +922,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   Widget _aiSummary() {
     final ai = _latestAi;
     final summary = ai?['summary'] ?? _alert?['aiSummary'];
+    final photo = ai?['photoReview'];
+    final textOnly = photo is Map && (photo['match'] == null ||
+        !photo.containsKey('provisional'));
     final reason = ai?['riskReason']?.toString().trim() ?? '';
     final urgency = switch (ai?['urgency']) {
       'DARURAT' => 'Darurat',
@@ -926,6 +936,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       key: 'detail-ai-summary',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _reportHeading('Analisis AI'),
+        if (textOnly) ...[
+          const SizedBox(height: 6),
+          Text('Penilaian risiko ini hanya menggunakan teks laporan.',
+              style: _text(size: 13, color: NexusGuard.muted)),
+        ],
         const SizedBox(height: 10),
         SafetyResponseText(
           _value(summary,

@@ -628,51 +628,23 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       _photoError = null;
     });
     try {
-      final photo = await _picker.pickImage(
-        source: source,
-        imageQuality: kIsWeb ? null : 78,
-        maxWidth: kIsWeb ? null : 1280,
-        maxHeight: kIsWeb ? null : 1280,
-      );
+      final photo = await _picker.pickImage(source: source);
       if (photo == null) return;
       final picked = await pickReportBytes(photo);
-      final bytes = picked.bytes;
       if (!mounted) return;
-      if (bytes.length > 2000000) {
-        setState(() => _photoError = 'Ukuran foto maksimal 2 MB.');
-        return;
-      }
-      String? mime;
-      if (bytes.length >= 3 &&
-          bytes[0] == 0xff &&
-          bytes[1] == 0xd8 &&
-          bytes[2] == 0xff) {
-        mime = 'image/jpeg';
-      } else if (bytes.length >= 8 &&
-          bytes[0] == 0x89 &&
-          bytes[1] == 0x50 &&
-          bytes[2] == 0x4e &&
-          bytes[3] == 0x47) {
-        mime = 'image/png';
-      } else if (bytes.length >= 12 &&
-          ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
-          ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP') {
-        mime = 'image/webp';
-      }
-      if (mime == null) {
-        setState(() => _photoError = 'Format foto harus JPEG, PNG, atau WebP.');
-        return;
-      }
+      final bytes = picked.bytes;
       setState(() {
         _analyzePhoto = false;
         _credentialPhoto = picked.credentialPhoto;
         _photoBytes = bytes;
-        _photoDataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+        _photoDataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
       });
+    } on FormatException catch (e) {
+      if (mounted) _clearPhoto(e.message);
     } catch (_) {
       if (mounted) {
-        setState(() => _photoError =
-            'Gagal memilih foto. Periksa izin kamera atau galeri.');
+        _clearPhoto('Foto tidak dapat dibuka. Periksa file dan izin kamera '
+            'atau lanjutkan tanpa foto.');
       }
     } finally {
       if (mounted) setState(() => _photoPicking = false);
@@ -1191,8 +1163,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                     borderRadius: BorderRadius.circular(13),
                   ),
                   child: const Text(
-                    'AI menilai judul, kategori, dan deskripsi laporan. '
-                    'Petugas memeriksa keadaan di lapangan.',
+                    'AI menilai isi laporan. Jika ada foto, Anda bisa '
+                    'memilih pemeriksaan foto pada tahap konfirmasi.',
                     style: TextStyle(
                       fontSize: 12, color: NexusGuard.slate, height: 1.5,
                     ),
@@ -1209,13 +1181,17 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   }
 
   void _removePhoto() {
-    if (_locked) return;
+    if (!_locked) _clearPhoto(null);
+  }
+
+  // A failed replacement must never submit a previous attachment.
+  void _clearPhoto(String? message) {
     setState(() {
       _analyzePhoto = false;
       _credentialPhoto = null;
       _photoBytes = null;
       _photoDataUrl = null;
-      _photoError = null;
+      _photoError = message;
     });
   }
 
@@ -1233,7 +1209,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Tambahkan foto jika aman untuk diambil. Maksimal 2 MB.',
+          'Maksimal 10 MB. Foto diperkecil otomatis. Jika situasi tidak aman, lanjutkan tanpa foto.',
           style: TextStyle(fontSize: 12, color: NexusGuard.muted),
         ),
         const SizedBox(height: 13),
@@ -1530,8 +1506,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
             ShareOption(
               key: const Key('review-photo-ai'),
               title: 'Periksa foto dengan AI',
-              description: 'Kirim salinan foto ke Groq untuk membandingkannya dengan laporan dan mencari tanda manipulasi. '
-                  'Hasilnya bersifat perkiraan.'
+              description: 'Kirim salinan foto ke Groq untuk menilai risiko, mencocokkan foto dengan laporan, dan memeriksa tanda manipulasi. '
+                  'Jika tidak dipilih, AI hanya menilai teks.'
                   '${_credentialPhoto == null ? "" : " KomplekGuard juga memeriksa berkas asli beserta metadata asalnya tanpa menyimpan berkas asli."}',
               value: _analyzePhoto,
               onChanged: _busy ? null : (value) =>

@@ -1,5 +1,6 @@
 const { callGroq } = require('./groqClient');
 const { reviewPhoto } = require('./incidentPhoto');
+const { combineEvidence } = require('./visualEvidence');
 
 const RISK = ['RENDAH', 'SEDANG', 'TINGGI', 'KRITIS'];
 const URGENCY = ['PANTAU', 'SEGERA', 'DARURAT'];
@@ -19,7 +20,11 @@ untuk pemeriksaan cepat, PANTAU bila stabil. Jika ragu jelaskan apa yang belum d
 Panduan harus singkat, dari tempat aman. Jangan mengarahkan warga mendekat, mengejar,
 melawan, memadamkan api, memberi perawatan medis, atau menunggu verifikasi saat darurat.
 Jangan masukkan nomor telepon, nama, alamat, tautan, emoji, ikon atau Markdown.
-Jangan menyebut foto. Kembalikan objek JSON saja dengan semua kunci berikut:
+Gunakan "Pelapor menyebut ..." untuk membedakan keterangan dari fakta terverifikasi.
+Nilai teks saja. Jangan menebak isi foto. Pemeriksaan visual dilakukan secara terpisah.
+Gunakan TERKENDALI hanya bila laporan tegas menyatakan bahaya telah berakhir, simulasi
+atau latihan. Tidak adanya korban tidak cukup untuk menyimpulkan bahaya berakhir.
+Kembalikan objek JSON saja dengan semua kunci berikut:
 {"summary":"Ringkas laporan satu atau dua kalimat.","riskLevel":"RENDAH|SEDANG|TINGGI|KRITIS",
 "urgency":"PANTAU|SEGERA|DARURAT","riskReason":"Sebutkan fakta spesifik dan kemungkinan dampaknya dalam satu kalimat.",
 "threat":"JIWA|API_AKTIF|BAHAYA_LANGSUNG|TERKENDALI|LAINNYA|BELUM_JELAS",
@@ -45,7 +50,7 @@ function reportInput(alert) {
   };
 }
 
-function interpret(raw, report) {
+function interpret(raw, report, context = {}) {
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
   let { riskLevel, urgency, threat } = data;
   if (!RISK.includes(riskLevel) || !URGENCY.includes(urgency) ||
@@ -69,6 +74,7 @@ function interpret(raw, report) {
     urgency = 'DARURAT';
   }
   if (riskLevel === 'KRITIS') urgency = 'DARURAT';
+  if (urgency === 'DARURAT' && RISK.indexOf(riskLevel) < 2) riskLevel = 'TINGGI';
   if ((riskLevel === 'TINGGI' || threat === 'BELUM_JELAS') && urgency === 'PANTAU') urgency = 'SEGERA';
   if (threat === 'BELUM_JELAS' && riskLevel === 'RENDAH') {
     // Do not publish false reassurance. Ask for clarification on an unscorable incident.
@@ -79,16 +85,32 @@ function interpret(raw, report) {
       ? 'Segera menjauh dari api. Hubungi pemadam kebakaran dari tempat aman tanpa menunggu verifikasi.'
       : 'Utamakan keselamatan diri. Segera hubungi layanan darurat dari tempat aman tanpa menunggu verifikasi.';
   }
+  // Never infer a resolved situation just from a low model score.
+  context.resolved = threat === 'TERKENDALI' && !fire &&
+    /\b(?:simulasi|latihan|(?:sudah|telah) (?:padam|terkendali|berakhir|ditangani|aman)|berhasil dipadamkan|kejadian lama|foto lama)\b/.test(text)
+    && !/\b(?:masih berlangsung|kembali (?:menyala|terbakar)|belum padam|belum terkendali|bukan (?:simulasi|latihan))\b/.test(text);
   return { summary, riskLevel, urgency, riskReason, recommendedAction };
 }
 
 async function assess(alert, options, ask = callGroq) {
   const report = reportInput(alert);
-  const [assessment, photoReview] = await Promise.all([
-    ask(prompt, JSON.stringify(report)).then(raw => interpret(raw, report)),
+  // Keep text triage independent, so an irrelevant attachment cannot
+  // suppress an emergency. Both calls run in parallel after report delivery.
+  const context = {};
+  const [text, photoReview] = await Promise.all([
+    Promise.resolve().then(() => ask(prompt, JSON.stringify(report)))
+      .then(raw => ({ assessment: interpret(raw, report, context) }))
+      .catch(error => ({ error })),
     reviewPhoto(alert.photoUrl, report, options, ask),
   ]);
-  return { ...assessment, photoReview };
+  if (text.error) {
+    // A clearly visible serious hazard still warrants a warning. Otherwise
+    // return a retryable error rather than inventing a severity or caching a guess.
+    const visual = combineEvidence(null, photoReview);
+    if (!visual) throw text.error;
+    return visual;
+  }
+  return combineEvidence(text.assessment, photoReview, context);
 }
 
 // Keep the response schema additive and reuse the existing text column.
@@ -98,7 +120,7 @@ function withAssessment(row) {
   const { rawAiResponse, ...result } = row;
   try {
     const data = JSON.parse(rawAiResponse);
-    if (data?.analysisVersion === 2 && URGENCY.includes(data.urgency)) {
+    if ([2, 3].includes(data?.analysisVersion) && URGENCY.includes(data.urgency)) {
       result.urgency = data.urgency;
       result.riskReason = data.riskReason;
       result.photoReview = data.photoReview;

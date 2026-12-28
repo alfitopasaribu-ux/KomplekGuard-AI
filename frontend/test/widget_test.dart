@@ -231,9 +231,9 @@ void main() {
     for (final family in ['Roboto', 'Ahem']) {
       final loader = FontLoader(family);
       for (final font in [
-        'roboto-regular.ttf',
-        'roboto-medium.ttf',
-        'roboto-bold.ttf'
+        'Roboto-Regular.ttf',
+        'Roboto-Medium.ttf',
+        'Roboto-Bold.ttf'
       ]) {
         loader.addFont(() async {
           final bytes =
@@ -247,7 +247,7 @@ void main() {
     final icons = FontLoader('MaterialIcons');
     icons.addFont(() async {
       final bytes = await File(
-              '$sdk/bin/cache/artifacts/material_fonts/materialicons-regular.otf')
+              '$sdk/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf')
           .readAsBytes();
       return ByteData.sublistView(bytes);
     }());
@@ -605,6 +605,34 @@ void main() {
         'riskReason': 'Dahan dapat menimpa pengguna jalan.',
         'recommendedAction': 'Hindari lokasi dan hubungi petugas.',
         'photoReview': {'origin': 'INDIKASI', 'match': 'BERBEDA'},
+      }],
+    }}));
+  });
+
+  testWidgets('different photo shows temporary risk and the reason on narrow screens', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(320, 720));
+    await _withApi(tester, (_) async {
+      await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'), textScale: 1.2);
+      expect(find.text('Risiko sementara: Tinggi'), findsOneWidget);
+      expect(find.text('Urgensi penanganan: Perlu segera diperiksa'), findsOneWidget);
+      expect(find.textContaining('dapur', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Api dapat menyebar'), findsOneWidget);
+      expect(find.textContaining('hanya menggunakan teks'), findsNothing);
+      expect(find.textContaining('tampak berbeda'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _capture(tester, 'photo-mismatch');
+    }, respond: (_) => _json({'success': true, 'data': {
+      ..._alert(title: 'Laporan pencurian'),
+      'category': {'name': 'Pencurian'},
+      'description': 'Pelapor menyebut pencurian tanpa korban luka.',
+      'photoUrl': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'aiSummaries': [{
+        'riskLevel': 'TINGGI', 'urgency': 'SEGERA',
+        'summary': 'Pelapor menyebut pencurian. Foto memperlihatkan nyala api dan asap tebal di dapur.',
+        'riskReason': 'Api dapat menyebar.',
+        'recommendedAction': 'Hubungi petugas dari tempat aman.',
+        'photoReview': {'origin': 'RAGU', 'match': 'BERBEDA', 'provisional': true},
       }],
     }}));
   });
