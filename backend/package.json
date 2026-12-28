@@ -8,7 +8,7 @@
     "build": "prisma generate",
     "test": "node --test test/guardianVerify.test.js test/notifications.test.js test/incidentAnalysis.test.js",
     "seed": "node prisma/seed.js",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate && node preview-context.cjs"
   },
   "dependencies": {
     "@contentauth/c2pa-node": "0.12.5",
