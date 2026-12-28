@@ -2,7 +2,7 @@
 // match never establishes safety. The model still evaluates other language,
 // exposure, scale, context, and hazards not covered by these phrases.
 const normalize = s => s.toLowerCase().replace(/\s+/g, ' ').trim();
-const uncertain = /\b(tidak|tak|belum|bukan|gak|nggak|ga|tanpa|takut|khawatir|dikhawatirkan|mungkin|kemungkinan|bisa|dapat|potensi|berpotensi|risiko|bila|kalau|jika|agar|supaya|jangan|andai|seandainya|misalnya|mencegah|apakah|latihan|simulasi|contoh|hoaks|palsu|kemarin|dulu)\b/;
+const uncertain = /\b(tidak|tak|belum|bukan|gak|nggak|ga|tanpa|takut|khawatir|dikhawatirkan|mungkin|kemungkinan|bisa|dapat|potensi|berpotensi|risiko|bila|kalau|jika|agar|supaya|jangan|andai|seandainya|misalnya|mencegah|apakah|latihan|simulasi|contoh|hoaks|palsu|kemarin|dulu|sebelumnya|tadi|sempat)\b/;
 const spread = /\b(?:api(?:nya)?\s+(?:(?:semakin|makin|terus|masih|mulai|sudah|telah|sedang|besar|yang|kembali|lagi)\s+){0,4}(?:membesar|menjalar|merambat|menyebar|meluas|meluap|berkobar|tak terkendali|tidak terkendali|belum terkendali)|kebakaran (?:masih |sedang )?(?:berlangsung|terjadi|meluas)|(?:rumah|gedung|bangunan) (?:sedang |masih |mulai )?terbakar)\b/;
 const trapped = /\b(?:orang|anak|bayi|warga|penghuni|lansia|korban|keluarga|saya|kami|dia) (?:yang |masih |sedang |ikut )*(?:terjebak|terperangkap|tertimbun)\b(?! (?:di |dalam )?(?:macet|kemacetan|antrean|penipuan|utang|hujan)\b)/;
 const assault = /\b(?:mengancam|menyerang|menodong|mengejar) (?:seorang |para )?(?:orang|warga|tetangga|saya|kami|anak|penghuni)\b/;
@@ -20,8 +20,11 @@ function affirmative(part, pattern) {
 }
 
 function readContext(report) {
-  const text = normalize(report.judul + '. ' + report.deskripsi);
-  const clauses = text.split(/[,.;!\n]+|\b(?:tapi|tetapi|namun|ternyata|sekarang|kini|kemudian|sedangkan|padahal|saat ini|dan (?=(?:api|ada|orang|warga|anak|penghuni|sudah|telah)\b))\b/);
+  // A generic heading is only a label. Keep specific warnings from
+  // the title, then process the more detailed narrative in reported order.
+  const title = /^(?:laporan )?kebakaran(?: terjadi)?[.!]?$/i.test(report.judul.trim()) ? '' : report.judul;
+  const text = normalize(title + '. ' + report.deskripsi);
+  const clauses = text.split(/[,.;!]+|\b(?:tapi|tetapi|namun|ternyata|sekarang|kini|kemudian|sedangkan|padahal|saat ini|dan (?=(?:api|ada|orang|warga|anak|penghuni|sudah|telah)\b))\b/);
   let fire = false, life = false, violence = false, ended = false;
   let drill = false;
   for (const part of clauses) {

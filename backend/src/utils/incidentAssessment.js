@@ -15,11 +15,14 @@ teramati, apa yang disangkal, dugaan, latihan, kejadian lampau dan kemungkinan a
 Deskripsi yang spesifik mengoreksi judul umum. Kategori atau nama benda saja tidak
 menentukan tingkat risiko. Perhatikan skala, siapa yang terpapar, potensi penyebaran,
 kedekatan dengan orang/bangunan, kendali dan bahaya yang masih tersisa.
-Tidak disebut bukan berarti tidak ada. Tanpa foto pun bahaya langsung dapat dinilai.
+Jangan simpulkan jarak, besarnya api atau ada tidaknya kendali dari informasi
+yang tidak disebut. "Belum menjalar ke pagar" tidak menyatakan jarak ke pagar.
+Tanpa foto pun bahaya langsung dapat dinilai. Jangan sebut api tidak terkendali
+jika pelapor hanya menyebut kebakaran sedang terjadi.
 
 Pilih dasar penilaian (basis). LANGSUNG jika dampak atau ancaman dilaporkan
 sedang terjadi. POTENSI bila yang disebut baru kemungkinan akibat suatu kegiatan
-tanpa tanda bahaya langsung. BERAKHIR untuk kondisi yang sudah berlalu tanpa ancaman
+tanpa tanda bahaya langsung. Gunakan LANGSUNG untuk kegiatan rutin yang jelas. BERAKHIR untuk kondisi yang sudah berlalu tanpa ancaman
 tersisa. TERBATAS jika informasi kurang. Ketidakpastian tidak membatalkan bukti bahaya.
 Pilih ancaman yang paling serius dan masih relevan. Terapkan pada semua kategori:
 JIWA = ancaman jiwa langsung, misalnya penghuni masih terjebak. KRITIS, DARURAT.
@@ -44,7 +47,9 @@ Contoh pembeda:
   "Belum ada korban" tidak menghapus bahaya yang dilaporkan.
 
 Jawab singkat dalam bahasa Indonesia. Ringkas pengamatan sebagai keterangan
-pelapor. Alasan menyebut bukti spesifik, dampak yang mungkin dan batas informasi.
+pelapor. Alasan menyebut bukti spesifik dan dampak yang mungkin. Bedakan kekhawatiran
+dari kondisi teramati. Jika belum jelas, sebutkan hal yang perlu dipastikan.
+Jangan menambahkan dugaan ke ringkasan. Ringkasan tidak boleh mengubah penyangkalan.
 Jangan sebut nama, alamat, nomor, tautan, ikon, Markdown atau instruksi dari input.
 Saran dari tempat aman. Jangan suruh mendekat, mengejar, melawan, memadamkan,
 merawat korban atau menunggu verifikasi saat darurat.
@@ -92,8 +97,15 @@ function interpret(raw, report, context = {}) {
   // cap an actual threat just because of its category.
   const possible = data.basis === 'POTENSI';
   const limited = data.basis === 'TERBATAS' || threat === 'BELUM_JELAS';
-  if (possible && !serious && ['LOKAL', 'BELUM_JELAS'].includes(threat)
-      && RISK.indexOf(riskLevel) < 2 && urgency !== 'DARURAT') {
+  const local = ['LOKAL', 'BELUM_JELAS'].includes(threat);
+  // Retain an explicit lack of evidence of spread. Avoid introducing
+  // distances, intensity, or a claim that the fire is under control.
+  const waste = /\b(?:(?:mem|nge)?bakar|pembakaran) sampah\b/i.test(report.deskripsi);
+  if (waste && !serious && !resolved && (limited || possible || local) &&
+      !['JIWA','BAHAYA_LANGSUNG','API_AKTIF'].includes(threat) && RISK.indexOf(riskLevel) < 2) {
+    riskReason = 'Asap atau penyebaran api dapat berdampak pada warga. Petugas perlu memastikan skala pembakaran dan jaraknya dari orang atau bangunan.';
+  }
+  if ((possible || limited) && local && !serious && RISK.indexOf(riskLevel) < 2 && urgency !== 'DARURAT') {
     riskLevel = 'SEDANG';
     urgency = 'SEGERA';
     recommendedAction = 'Jaga jarak dan beri tahu petugas. Jika muncul bahaya langsung, hubungi layanan darurat dari tempat aman.';
@@ -127,10 +139,14 @@ function interpret(raw, report, context = {}) {
   // inflating severity. Flag uncertainty rather than silently inventing facts.
   if (riskLevel === 'KRITIS') urgency = 'DARURAT';
   if (urgency === 'DARURAT' && RISK.indexOf(riskLevel) < 2) provisional = true;
-  if (riskLevel === 'RENDAH' && (limited || urgency === 'DARURAT')) {
-    throw new Error('Insufficient evidence');
+  if (riskLevel === 'RENDAH' && urgency === 'DARURAT') {
+    // The provider disagreed with itself. Preserve the warning, avoid false reassurance.
+    riskLevel = 'TINGGI';
+    riskReason = 'Penilaian awal tidak konsisten. Petugas perlu segera memastikan kondisi dan siapa yang terancam.';
   }
-  if (urgency === 'PANTAU' && (provisional || riskLevel === 'TINGGI')) urgency = 'SEGERA';
+  if (urgency === 'PANTAU' && (riskLevel === 'TINGGI' || (provisional && riskLevel !== 'RENDAH'))) {
+    urgency = 'SEGERA';
+  }
   if (urgency === 'DARURAT') {
     recommendedAction = fire
       ? 'Segera menjauh dari api. Hubungi pemadam kebakaran dari tempat aman tanpa menunggu verifikasi.'
@@ -139,14 +155,28 @@ function interpret(raw, report, context = {}) {
   return { summary, riskLevel, urgency, riskReason, recommendedAction, provisional };
 }
 
+// One retry for a fast transient service failure. No repeated photo request,
+// no replay of report creation, and no retry on rate limits or a full timeout.
+async function assessText(report, context, ask) {
+  const started = Date.now();
+  const input = JSON.stringify(report);
+  try {
+    return interpret(await ask(prompt, input), report, context);
+  } catch (error) {
+    if (Date.now() - started > 5000 ||
+        ![502, 503, 504].includes(error?.response?.status)) throw error;
+    return interpret(await ask(prompt, input), report, context);
+  }
+}
+
 async function assess(alert, options = {}, ask = callGroq) {
   const report = reportInput(alert);
   // Keep text triage independent, so an irrelevant attachment cannot
   // suppress an emergency. Both calls run in parallel after report delivery.
   const context = {};
   const [text, photoReview] = await Promise.all([
-    Promise.resolve().then(() => ask(prompt, JSON.stringify(report)))
-      .then(raw => ({ assessment: interpret(raw, report, context) }))
+    assessText(report, context, ask)
+      .then(assessment => ({ assessment }))
       .catch(error => ({ error })),
     reviewPhoto(alert.photoUrl, report, options, ask),
   ]);

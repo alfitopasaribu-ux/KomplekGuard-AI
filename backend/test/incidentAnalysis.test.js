@@ -278,6 +278,10 @@ test('a past unrelated incident does not dismiss an independent visual danger',a
   assert.equal(visualResult('{"match":"SESUAI","signal":"TIDAK_JELAS"}').match,'BELUM_JELAS');
 });
 
+test('an inconsistent low emergency estimate is never presented as reassuring', () => {
+  assert.equal(raw({riskLevel:'RENDAH',urgency:'DARURAT'},theft).riskLevel,'TINGGI');
+});
+
 test('urgent intervention alone does not recategorize the reported impact', () => {
   const a = raw({riskLevel:'SEDANG',urgency:'DARURAT'},theft);
   assert.equal(a.riskLevel,'SEDANG');
@@ -319,7 +323,7 @@ test('no photo: a possible consequence with limited evidence is pending prompt r
   assert.equal(result.riskLevel,'SEDANG');
   assert.equal(result.urgency,'SEGERA');
   assert.equal(result.photoReview,null);
-  assert.match(result.riskReason,/belum diketahui/);
+  assert.match(result.riskReason,/memastikan skala/);
   assert.equal(withAssessment({rawAiResponse:JSON.stringify({analysisVersion:4,...result})}).provisional,true);
 });
 for(const [description,level] of [
@@ -379,4 +383,44 @@ test('a category does not escalate normal activity or override direct harm',()=>
   const serious=raw({...potential,threat:'BAHAYA_LANGSUNG'},contextFixture('Kabel listrik jatuh di tengah jalan.'));
   assert.equal(serious.riskLevel,'TINGGI');
   assert.equal(serious.urgency,'DARURAT');
+});
+test('a routine activity can be low and provisional when context is limited',()=>{
+  const r = raw({...lowText, basis:'TERBATAS',threat:'LAINNYA'},
+    contextFixture('Ada orang memotong rumput dengan pisau di kebun. Tidak ada ancaman atau korban.'));
+  assert.equal(r.riskLevel,'RENDAH');
+  assert.equal(r.urgency,'PANTAU');
+  assert.equal(r.provisional,true);
+});
+test('possible spread never supplies a distance or cancels other severe evidence',()=>{
+  const input=contextFixture('Ada orang membakar sampah. Belum ada tanda api menjalar ke pagar.');
+  const r=raw({...potential,riskReason:'Sampah terbakar di dekat pagar.'},input);
+  assert.doesNotMatch(r.riskReason,/dekat pagar/);
+  const high=raw({...potential,riskLevel:'TINGGI',urgency:'SEGERA'},input);
+  assert.equal(high.riskLevel,'TINGGI');
+  const life=raw({...potential,threat:'JIWA',riskLevel:'KRITIS',urgency:'DARURAT'},input);
+  assert.equal(life.riskLevel,'KRITIS');
+});
+test('a short service outage retries text once, rate limiting and timeouts do not loop',async()=>{
+  for (const status of [502,503,504,429,401,undefined]) {
+    let calls=0;
+    const run = assess(theft,{},async()=>{
+      if (++calls===1) throw Object.assign(new Error('failed'),{response:{status}});
+      return model(lowText);
+    });
+    if ([502,503,504].includes(status)) {
+      assert.equal((await run).riskLevel,'RENDAH');
+      assert.equal(calls,2);
+    } else {
+      await assert.rejects(run,/failed/);
+      assert.equal(calls,1);
+    }
+  }
+});
+test('a generic incident heading leaves room for the more specific description',()=>{
+  const wording=contextFixture('Warga melihat seseorang sedang membakar sampah.');
+  for(const title of ['Kebakaran','Kebakaran Terjadi','Laporan Pembakaran Sampah']) {
+    const r=raw(potential,{...wording,title});
+    assert.equal(r.riskLevel,'SEDANG');
+    assert.equal(r.provisional,true);
+  }
 });

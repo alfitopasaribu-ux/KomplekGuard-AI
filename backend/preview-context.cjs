@@ -13,10 +13,13 @@ if (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF ==
     ['ancaman', 'Orang itu sedang mengancam warga dengan pisau di depan rumah.', 'Keamanan'],
     ['genangan', 'Air menggenang setinggi mata kaki di sebagian jalan. Kendaraan bisa lewat perlahan.', 'Banjir'],
     ['aktif', 'Ada kebakaran yang sedang terjadi di area tersebut.'],
+    ['sampah-panjang', 'Warga melaporkan melihat seseorang sedang membakar sampah di suatu area. Potensi kebakaran dapat menimbulkan risiko bagi lingkungan sekitar.', 'Kebakaran', 'Laporan Pembakaran Sampah'],
+    ['tambahan', 'Saya melihat asap dari pembakaran sampah. Api sudah menyambar dinding kayu dan terus meluas.'],
+    ['tumbang', 'Dahan patah sudah dipindahkan ke tepi jalan, petugas menyatakan jalan sudah aman dan lancar.', 'Pohon Tumbang'],
   ];
   (async()=>{
-    for (const [label, description, category='Kebakaran'] of cases) {
-      const fixture={title:category,category:{name:category},description};
+    for (const [label, description, category='Kebakaran',title=category] of cases) {
+      const fixture={title,category:{name:category},description};
       let proof = '';
       try {
         const res=await assess(fixture, {}, async (p, t) => {
