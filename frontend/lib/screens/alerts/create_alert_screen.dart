@@ -281,10 +281,10 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       if (label != null && label.isNotEmpty) {
         _streetCtrl.text = label;
         _streetMessage = street
-            ? 'Perkiraan dari OpenStreetMap. Koreksi jika nama jalan keliru.'
-            : 'Hanya wilayah yang ditemukan. Tambahkan nama jalan jika diketahui.';
+            ? 'Sumber alamat · © OpenStreetMap contributors'
+            : 'Lengkapi nama jalan untuk wilayah ini.';
       } else {
-        _streetMessage = 'Nama jalan belum ditemukan. Isi manual atau lanjutkan dengan titik dan patokan.';
+        _streetMessage = 'Isi nama jalan atau lanjutkan dengan pin dan patokan.';
       }
     });
   }
@@ -457,6 +457,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       final created =
           data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
       final id = created['id']?.toString();
+      _showStepStart();
       setState(() {
         _creationAcknowledged = true;
         _createdAlert = created;
@@ -700,55 +701,64 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
           ),
         ),
         body: SafeArea(
-          child: SingleChildScrollView(
-            key: const Key('create_scroll'),
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
-            child: Center(
+          child: LayoutBuilder(builder: (context, viewport) {
+            return SingleChildScrollView(
+              key: const Key('create_scroll'),
+              controller: _scroll,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _stepIndicator(),
-                    const SizedBox(height: 20),
-                    if (_error != null) ...[
-                      _notice(_error!, key: const Key('create_error')),
-                      const SizedBox(height: 14),
-                    ],
-                    if (_creationAcknowledged)
-                      _savedCard()
-                    else if (_step == 0)
-                      _detailPanel()
-                    else if (_step == 1)
-                      _locationPanel()
-                    else
-                      _confirmationPanel(),
-                    const SizedBox(height: 20),
-                    const Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                constraints: BoxConstraints(minHeight: viewport.maxHeight),
+                child: Align(
+                  alignment: _creationAcknowledged
+                      ? Alignment.center
+                      : const Alignment(0, -.65),
+                  child: Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(maxWidth: 712),
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(Icons.shield_outlined,
-                            color: NexusGuard.emerald, size: 18),
-                        SizedBox(width: 9),
-                        Expanded(
-                          child: Text(
-                            'Keselamatan Anda lebih penting daripada kelengkapan laporan. '
-                            'Jangan mendekati sumber bahaya untuk mengambil foto.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.5,
-                              color: NexusGuard.muted,
+                        _stepIndicator(),
+                        const SizedBox(height: 20),
+                        if (_error != null) ...[
+                          _notice(_error!, key: const Key('create_error')),
+                          const SizedBox(height: 14),
+                        ],
+                        if (_creationAcknowledged)
+                          _savedCard()
+                        else if (_step == 0)
+                          _detailPanel()
+                        else if (_step == 1)
+                          _locationPanel()
+                        else
+                          _confirmationPanel(),
+                        const SizedBox(height: 20),
+                        const Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.info_outline_rounded,
+                                color: NexusGuard.emerald, size: 18),
+                            SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                'Utamakan keselamatan Anda. Jangan mendekati sumber bahaya untuk mengambil foto.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.5,
+                                  color: NexusGuard.muted,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          }),
         ),
         bottomNavigationBar: _bottomActions(),
       ),
@@ -1323,8 +1333,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     return _section(
       icon: Icons.location_on_outlined,
       title: 'Lokasi Kejadian',
-      subtitle: 'Periksa posisi HP. Kalau kejadian berada di tempat lain, '
-          'pilih titiknya di peta atau isi koordinat.',
+      subtitle: 'Pastikan pin berada di lokasi kejadian. Anda dapat memilih titik di peta atau mengisi koordinat.',
       child: Form(
         key: _locationKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -1437,9 +1446,11 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               icon: const Icon(Icons.travel_explore_outlined, size: 20),
               label: Text(_checkingStreet ? 'Mencari nama jalan…' : 'Cek nama jalan'),
             ),
-            const SizedBox(height: 5),
-            Text(_streetMessage ?? 'Nama jalan dari OpenStreetMap bisa meleset. Periksa atau isi sendiri.',
-              style: const TextStyle(fontSize: 12, height: 1.4, color: NexusGuard.muted)),
+            if (_streetMessage != null) ...[
+              const SizedBox(height: 6),
+              Text(_streetMessage!,
+                style: const TextStyle(fontSize: 12, height: 1.4, color: NexusGuard.muted)),
+            ],
             const SizedBox(height: 15),
             TextFormField(
               key: const Key('create_street'),
@@ -1450,7 +1461,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               onTap: () {
                 if (_gettingLocation) setState(_stopReading);
               },
-              decoration: _fieldDecoration(label: 'Jalan / wilayah (opsional)',
+              decoration: _fieldDecoration(label: 'Jalan / wilayah',
                 icon: Icons.signpost_outlined).copyWith(counterText: ''),
             ),
             const SizedBox(height: 16),
@@ -1458,7 +1469,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               key: const Key('create_landmark'),
               controller: _landmarkCtrl,
               maxLength: 140, minLines: 1, maxLines: 3, enabled: !_locked,
-              decoration: _fieldDecoration(label: 'Patokan (opsional)',
+              decoration: _fieldDecoration(label: 'Patokan',
                 icon: Icons.door_front_door_outlined,
                 helper: 'Contoh: lantai 2, pintu samping').copyWith(helperMaxLines: 2),
               onChanged: (_) => setState(() => _locationConfirmed = false),
@@ -1518,7 +1529,7 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
           if (_streetCtrl.text.trim().isNotEmpty)
             _reviewItem('Jalan / wilayah', _streetCtrl.text.trim())
           else if (!_streetReviewed)
-            _reviewItem('Jalan / wilayah', 'Sistem akan mencari perkiraan alamat saat dikirim. Kembali untuk memeriksa nama jalan.'),
+            _reviewItem('Jalan / wilayah', 'Alamat akan dicari dari titik yang Anda pilih.'),
           if (_landmarkCtrl.text.trim().isNotEmpty)
             _reviewItem('Patokan', _landmarkCtrl.text.trim()),
           if (_photoBytes != null) ...[
@@ -1601,15 +1612,15 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: 105,
-            height: 105,
+            width: 76,
+            height: 76,
             decoration: const BoxDecoration(
               shape: BoxShape.circle,
               color: _softGreen,
             ),
             child: const Icon(
-              Icons.smart_toy_outlined,
-              size: 53,
+              Icons.check_rounded,
+              size: 46,
               color: NexusGuard.emerald,
             ),
           ),
@@ -1631,6 +1642,38 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
               color: NexusGuard.muted,
               fontSize: 13,
               height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+                color: NexusGuard.bg2, borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.location_on_outlined, color: NexusGuard.emerald),
+                const SizedBox(width: 10),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Lokasi kejadian',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text((_createdAlert?['address'] ?? '').toString().trim().isNotEmpty
+                        ? _createdAlert!['address'].toString()
+                        : [
+                            if (_streetCtrl.text.trim().isNotEmpty)
+                              _streetCtrl.text.trim()
+                            else
+                              '${_latitudeCtrl.text.trim()}, ${_longitudeCtrl.text.trim()}',
+                            if (_landmarkCtrl.text.trim().isNotEmpty)
+                              'Patokan: ${_landmarkCtrl.text.trim()}',
+                          ].join('\n'),
+                        style: const TextStyle(fontSize: 13, height: 1.45)),
+                  ],
+                )),
+              ],
             ),
           ),
           const SizedBox(height: 24),

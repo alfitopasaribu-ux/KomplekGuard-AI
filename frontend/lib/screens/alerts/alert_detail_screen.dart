@@ -8,6 +8,7 @@ import '../../services/incident_location.dart';
 import '../../widgets/safety_response_text.dart';
 import '../../widgets/guardian_verification_badge.dart';
 import '../../widgets/incident_sharing.dart';
+import '../../widgets/neighborhood_logo.dart';
 
 import '../../core/theme/nexus_guard_theme.dart';
 import '../../services/alert_service.dart';
@@ -582,37 +583,129 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       ),
       bottomNavigationBar: _alert != null && _isOwner ? _ownerActions() : null,
       body: Container(
+        key: const ValueKey('detail-surface'),
+        width: double.infinity,
+        height: double.infinity,
         decoration: const BoxDecoration(
             color: NexusGuard.ivory,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
         clipBehavior: Clip.antiAlias,
-        child: RefreshIndicator(
-          onRefresh: () => _busy ? Future<void>.value() : _load(),
-          color: NexusGuard.emerald,
-          child: SingleChildScrollView(
-            key: const ValueKey('detail-scroll'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
-            child: Center(
+        child: SafeArea(
+          top: false,
+          child: RefreshIndicator(
+            onRefresh: () => _busy ? Future<void>.value() : _load(),
+            color: NexusGuard.emerald,
+            child: LayoutBuilder(builder: (context, viewport) {
+              final waiting = _alert == null;
+              return SingleChildScrollView(
+                key: const ValueKey('detail-scroll'),
+                physics: const AlwaysScrollableScrollPhysics(),
                 child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 920),
-                    child: _content())),
+                  constraints: BoxConstraints(minHeight: viewport.maxHeight),
+                  child: Align(
+                    alignment: waiting ? Alignment.center : Alignment.topCenter,
+                    child: Container(
+                      width: double.infinity,
+                      constraints: BoxConstraints(maxWidth: waiting ? 640 : 952),
+                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+                      child: _loading ? _loadingPreview(viewport.maxHeight) : _content(),
+                    ),
+                  ),
+                ),
+              );
+            }),
           ),
         ),
       ),
     );
   }
 
+  Widget _loadingPreview(double height) {
+    Widget line(double length, [double thickness = 11]) => FractionallySizedBox(
+          widthFactor: length,
+          child: Container(
+            height: thickness,
+            decoration: BoxDecoration(
+              color: NexusGuard.bg2,
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        );
+
+    return Column(
+      key: const ValueKey('detail-loading'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: _card(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                const NeighborhoodLogo(size: 46),
+                const SizedBox(width: 12),
+                Expanded(child: Text('Memuat detail laporan',
+                    style: _text(size: 17, weight: FontWeight.w700))),
+              ]),
+              const SizedBox(height: 16),
+              ClipRRect(borderRadius: BorderRadius.circular(4),
+                child: const LinearProgressIndicator(
+                  color: NexusGuard.emerald, backgroundColor: NexusGuard.bg2,
+                  minHeight: 4)),
+            ],
+          )),
+        ),
+        if (height >= 420)
+          ExcludeSemantics(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 14),
+              _card(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  line(.26, 19),
+                  const SizedBox(height: 14),
+                  Container(
+                    height: (height * .21).clamp(80.0, 218.0).toDouble(),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: NexusGuard.bg2,
+                    ),
+                    child: const Center(child: Icon(Icons.photo_outlined,
+                        size: 38, color: Color(0xFFC8D9D3))),
+                  ),
+                  const SizedBox(height: 16),
+                  line(.76, 18),
+                  const SizedBox(height: 18),
+                  line(1),
+                  const SizedBox(height: 9),
+                  line(.56),
+                ],
+              )),
+              for (final limit in [620, 770, 960])
+                if (height >= limit) ...[
+                  const SizedBox(height: 12),
+                  _card(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      line(.38, 15),
+                      const SizedBox(height: 14),
+                      line(.93),
+                      const SizedBox(height: 9),
+                      line(.64),
+                    ],
+                  )),
+                ],
+            ],
+          )),
+      ],
+    );
+  }
+
   Widget _content() {
-    if (_loading) {
-      return _stateCard('detail-loading', 'Memuat detail laporan',
-          'Mengambil informasi kejadian terbaru.',
-          loading: true);
-    }
     if (_alert == null) {
-      return _stateCard('detail-error', 'Detail belum tersedia',
-          _loadError ?? 'Laporan belum dapat dimuat.',
-          retry: true);
+      return _errorCard();
     }
     final alert = _alert!;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -662,28 +755,23 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     ]);
   }
 
-  Widget _stateCard(String key, String title, String message,
-      {bool loading = false, bool retry = false}) {
+  Widget _errorCard() {
     return _card(
-        key: key,
+        key: 'detail-error',
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 28),
           child: Column(children: [
-            if (loading)
-              const CircularProgressIndicator()
-            else
-              const Icon(Icons.cloud_off_outlined,
+            const Icon(Icons.cloud_off_outlined,
                   size: 32, color: NexusGuard.muted),
             const SizedBox(height: 16),
-            Text(title,
+            Text('Detail belum tersedia',
                 textAlign: TextAlign.center,
                 style: _text(size: 18, weight: FontWeight.w700)),
             const SizedBox(height: 8),
-            Text(message,
+            Text(_loadError ?? 'Laporan belum dapat dimuat.',
                 textAlign: TextAlign.center,
                 style: _text(color: NexusGuard.muted)),
-            if (retry)
-              Padding(
+            Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: OutlinedButton.icon(
                       key: const ValueKey('detail-retry'),
@@ -992,7 +1080,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             minLines: 1,
             maxLines: 3,
             decoration: const InputDecoration(
-                labelText: 'Catatan (opsional)',
+                labelText: 'Catatan',
                 hintText: 'Informasi bantuan yang dapat Anda berikan')),
         const SizedBox(height: 12),
         if (_sharingAvailable)

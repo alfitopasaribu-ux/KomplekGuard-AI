@@ -486,8 +486,13 @@ void main() {
       await tester.enterText(find.byKey(const Key('create_latitude')), '-8.650123');
       await tester.enterText(find.byKey(const Key('create_longitude')), '115.21678');
       await _frames(tester);
+      expect(find.text('Jalan / wilayah'), findsOneWidget);
+      expect(find.text('Patokan'), findsOneWidget);
+      expect(find.textContaining('(opsional)'), findsNothing);
+      expect(find.textContaining('bisa meleset'), findsNothing);
       await _tap(tester, 'create_check_street');
       expect(find.text('Jalan Peta'), findsOneWidget);
+      expect(find.textContaining('Koreksi jika'), findsNothing);
       await tester.enterText(find.byKey(const Key('create_latitude')), '-8.650124');
       await _frames(tester);
       expect(find.text('Jalan Peta'), findsNothing);
@@ -524,6 +529,42 @@ void main() {
       return _json({'success': false, 'message': 'Local test'});
     });
   });
+
+  for (final size in [const Size(390, 844), const Size(980, 1720), const Size(568, 320)]) {
+    testWidgets('incident covers the screen through loading, retry and success at $size', (tester) async {
+      SharedPreferences.setMockInitialValues(_session());
+      _viewport(tester, size);
+      final first = Completer<http.Response>();
+      var calls = 0;
+      await _withApi(tester, (_) async {
+        await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'),
+            textScale: size.height < 400 ? 1.4 : 1);
+        void checkSurface() {
+          final surface = tester.getRect(find.byKey(const ValueKey('detail-surface')));
+          expect(surface.bottom, size.height);
+          expect(surface.width, size.width);
+          expect(tester.takeException(), isNull);
+        }
+        checkSurface();
+        expect(find.byKey(const ValueKey('detail-loading')), findsOneWidget);
+        expect(find.text('Memuat detail laporan'), findsOneWidget);
+        expect(find.byKey(const ValueKey('detail-location')), findsNothing);
+        first.complete(_json({'success': false, 'message': 'Coba kembali'}, status: 503));
+        await _frames(tester);
+        checkSurface();
+        expect(find.byKey(const ValueKey('detail-loading')), findsNothing);
+        expect(find.byKey(const ValueKey('detail-retry')), findsOneWidget);
+        await _tap(tester, 'detail-retry');
+        checkSurface();
+        expect(find.byKey(const ValueKey('detail-location')), findsOneWidget);
+        expect(find.text('Catatan'), findsOneWidget);
+        expect(find.textContaining('(opsional)'), findsNothing);
+      }, respond: (_) async => ++calls == 1 ? await first.future : _json({
+        'success': true,
+        'data': {..._alert(), 'userId': 'other', 'user': {'id': 'other', 'name': 'Warga'}},
+      }));
+    });
+  }
 
   testWidgets('incident warns before approach and helpers opt in per response', (tester) async {
     SharedPreferences.setMockInitialValues(_session());
