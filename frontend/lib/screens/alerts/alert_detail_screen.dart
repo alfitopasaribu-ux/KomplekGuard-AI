@@ -855,8 +855,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       Wrap(spacing: 8, runSpacing: 8, children: [
         _chip(_categoryName(alert), NexusGuard.emerald,
             icon: Icons.category_outlined),
-        _chip('Risiko: ${_riskLabel(_risk)}', _riskColor(_risk),
-            icon: Icons.shield_outlined),
+        _chip('Risiko: ${_riskLabel(_risk)}', _riskColor(_risk)),
       ]),
       const SizedBox(height: 12),
       Align(
@@ -908,32 +907,92 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     return unavailable();
   }
 
+  Widget _reportHeading(String title) => Semantics(
+        header: true,
+        child: Text(title, style: _text(size: 17, weight: FontWeight.w700)),
+      );
+
   Widget _aiSummary() {
-    final summary = _latestAi?['summary'] ?? _alert?['aiSummary'];
+    final ai = _latestAi;
+    final summary = ai?['summary'] ?? _alert?['aiSummary'];
+    final reason = ai?['riskReason']?.toString().trim() ?? '';
+    final urgency = switch (ai?['urgency']) {
+      'DARURAT' => 'Darurat',
+      'SEGERA' => 'Perlu segera diperiksa',
+      'PANTAU' => 'Pantau perkembangan',
+      _ => null,
+    };
     return _card(
-        key: 'detail-ai-summary',
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _sectionTitle('Analisis AI', Icons.smart_toy_outlined),
-          const SizedBox(height: 10),
-          SafetyResponseText(
-              _value(summary,
-                  fallback: 'Analisis AI belum tersedia untuk laporan ini.'),
-              style: _text()),
-        ]));
+      key: 'detail-ai-summary',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _reportHeading('Analisis AI'),
+        const SizedBox(height: 10),
+        SafetyResponseText(
+          _value(summary,
+              fallback: 'Analisis AI belum tersedia untuk laporan ini.'),
+          style: _text(),
+        ),
+        if (reason.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Alasan penilaian risiko',
+              style: _text(size: 14, weight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(reason, style: _text()),
+        ],
+        if (urgency != null) ...[
+          const SizedBox(height: 12),
+          Text('Urgensi penanganan: $urgency',
+              style: _text(
+                size: 14, weight: FontWeight.w700,
+                color: ai?['urgency'] == 'DARURAT' ? NexusGuard.red : NexusGuard.slate,
+              )),
+        ],
+      ]),
+    );
   }
 
-  Widget _aiAdvice() => _card(
-        key: 'detail-ai-advice',
-        color: const Color(0xFFE9F3E8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _sectionTitle('Saran Tindakan', Icons.verified_user_outlined),
+  Widget _aiAdvice() {
+    final ai = _latestAi;
+    final review = ai?['photoReview'];
+    final hasPhoto = [_alert?['photoUrl'], _alert?['image']]
+        .any((value) => value is String && value.trim().isNotEmpty);
+    return _card(
+      key: 'detail-ai-advice',
+      color: const Color(0xFFE9F3E8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _reportHeading('Saran Tindakan'),
+        const SizedBox(height: 10),
+        SafetyResponseText(
+          _value(ai?['recommendedAction'],
+              fallback: 'Jika ada bahaya langsung, hubungi layanan darurat '
+                  'dari tempat aman tanpa menunggu hasil analisis.'),
+          style: _text(),
+        ),
+        if (hasPhoto && review is Map) ...[
+          const Divider(height: 28, color: NexusGuard.border),
+          _reportHeading('Pemeriksaan Foto'),
           const SizedBox(height: 10),
-          SafetyResponseText(
-              _value(_latestAi?['recommendedAction'],
-                  fallback: 'Saran tindakan AI belum tersedia.'),
-              style: _text()),
-        ]),
-      );
+          Text(switch (review['origin']) {
+            'C2PA_AI' => 'Riwayat digital foto mencatat penggunaan AI generatif.',
+            'C2PA_DECLARED' => 'Berkas mencantumkan penggunaan AI. Sumber keterangan ini belum terverifikasi.',
+            'INDIKASI' => 'Ada tanda visual yang mungkin berkaitan dengan pembuatan atau penyuntingan gambar oleh AI. Perlu pemeriksaan petugas.',
+            'TIDAK_TAMPAK' => 'Tidak tampak tanda pembuatan gambar oleh AI. Keaslian foto tetap belum terkonfirmasi.',
+            'TIDAK_DIPERIKSA' => 'Pelapor tidak meminta pemeriksaan foto.',
+            'GAGAL' => 'Foto belum dapat diperiksa. Penilaian risiko tetap menggunakan isi laporan.',
+            _ => 'Keaslian foto belum dapat dipastikan.',
+          }, style: _text()),
+          if (review['match'] != null) ...[
+            const SizedBox(height: 8),
+            Text(switch (review['match']) {
+              'SESUAI' => 'Isi foto tampak sesuai dengan uraian kejadian.',
+              'BERBEDA' => 'Isi foto tampak berbeda dari uraian kejadian. Periksa kembali lampiran.',
+              _ => 'Kesesuaian foto dengan uraian kejadian belum dapat dinilai.',
+            }, style: _text(size: 14, weight: FontWeight.w600)),
+          ],
+        ],
+      ]),
+    );
+  }
 
   Widget _locationCard(Map<String, dynamic> alert) {
     final approximate = alert['locationApproximate'] == true;

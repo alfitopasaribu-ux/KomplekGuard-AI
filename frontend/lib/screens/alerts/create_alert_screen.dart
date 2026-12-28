@@ -10,6 +10,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/nexus_guard_theme.dart';
 import '../../services/ai_service.dart';
+import '../../services/report_photo.dart'
+    if (dart.library.js_interop) '../../services/report_photo_web.dart';
 import '../../services/alert_service.dart';
 import '../../services/api_service.dart';
 import '../../services/safety_ai_service.dart';
@@ -75,6 +77,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   bool _photoPicking = false;
   Uint8List? _photoBytes;
   String? _photoDataUrl;
+  bool _analyzePhoto = false;
+  String? _credentialPhoto;
   String _descriptionBeforeVoice = '';
 
   // Laporan yang sudah tersimpan tidak boleh dikirim ulang.
@@ -492,12 +496,10 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       _analysisError = null;
     });
     try {
-      // API ini menganalisis deskripsi. Vision harus didukung backend.
       final res = await AiService.fullAnalysis(
         alertId: _createdAlertId!,
-        category: _selectedCategoryName ?? '',
-        customCategory: _isLainnya ? _customCtrl.text.trim() : null,
-        description: _descCtrl.text.trim(),
+        analyzePhoto: _analyzePhoto && _photoDataUrl != null,
+        credentialPhoto: _credentialPhoto,
       );
       if (!mounted) return;
       if (res['success'] != true) {
@@ -626,12 +628,13 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
     try {
       final photo = await _picker.pickImage(
         source: source,
-        imageQuality: 78,
-        maxWidth: 1280,
-        maxHeight: 1280,
+        imageQuality: kIsWeb ? null : 78,
+        maxWidth: kIsWeb ? null : 1280,
+        maxHeight: kIsWeb ? null : 1280,
       );
       if (photo == null) return;
-      final bytes = await photo.readAsBytes();
+      final picked = await pickReportBytes(photo);
+      final bytes = picked.bytes;
       if (!mounted) return;
       if (bytes.length > 2000000) {
         setState(() => _photoError = 'Ukuran foto maksimal 2 MB.');
@@ -659,6 +662,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
         return;
       }
       setState(() {
+        _analyzePhoto = false;
+        _credentialPhoto = picked.credentialPhoto;
         _photoBytes = bytes;
         _photoDataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
       });
@@ -1114,28 +1119,14 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton.icon(
+                  child: OutlinedButton(
                     key: const Key('create_ai_draft'),
                     onPressed: _locked || _aiDraftLoading
                         ? null
                         : _generateAiDraftFromVoice,
-                    icon: _aiDraftLoading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.auto_awesome_outlined,
-                            size: 20,
-                          ),
-                    label: Text(
-                      _aiDraftLoading
-                          ? 'Merapikan deskripsi...'
-                          : 'Rapikan dengan AI',
-                    ),
+                    child: Text(_aiDraftLoading
+                        ? 'Merapikan deskripsi...'
+                        : 'Rapikan dengan AI'),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
@@ -1197,24 +1188,12 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                     color: _softGreen,
                     borderRadius: BorderRadius.circular(13),
                   ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.auto_awesome_outlined,
-                          color: NexusGuard.emerald, size: 19),
-                      SizedBox(width: 9),
-                      Expanded(
-                        child: Text(
-                          'AI dapat membantu memahami isi laporan, tetapi bukan '
-                          'pengganti penilaian petugas di lapangan.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: NexusGuard.slate,
-                            height: 1.5,
-                          ),
-                        ),
-                      ),
-                    ],
+                  child: const Text(
+                    'AI menilai judul, kategori, dan deskripsi laporan. '
+                    'Petugas memeriksa keadaan di lapangan.',
+                    style: TextStyle(
+                      fontSize: 12, color: NexusGuard.slate, height: 1.5,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 22),
@@ -1230,6 +1209,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
   void _removePhoto() {
     if (_locked) return;
     setState(() {
+      _analyzePhoto = false;
+      _credentialPhoto = null;
       _photoBytes = null;
       _photoDataUrl = null;
       _photoError = null;
@@ -1307,17 +1288,15 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            OutlinedButton.icon(
+            OutlinedButton(
               key: const Key('create_photo_gallery'),
               onPressed: _locked ? null : () => _pickPhoto(ImageSource.gallery),
-              icon: const Icon(Icons.photo_library_outlined, size: 19),
-              label: const Text('Galeri'),
+              child: const Text('Galeri'),
             ),
-            OutlinedButton.icon(
+            OutlinedButton(
               key: const Key('create_photo_camera'),
               onPressed: _locked ? null : () => _pickPhoto(ImageSource.camera),
-              icon: const Icon(Icons.camera_alt_outlined, size: 19),
-              label: const Text('Kamera'),
+              child: const Text('Kamera'),
             ),
           ],
         ),
@@ -1545,6 +1524,17 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
                 fit: BoxFit.cover,
               ),
             ),
+            const SizedBox(height: 8),
+            ShareOption(
+              key: const Key('review-photo-ai'),
+              title: 'Periksa foto dengan AI',
+              description: 'Kirim salinan foto ke Groq untuk membandingkannya dengan laporan dan mencari tanda manipulasi. '
+                  'Hasilnya bersifat perkiraan.'
+                  '${_credentialPhoto == null ? "" : " KomplekGuard juga memeriksa berkas asli beserta metadata asalnya tanpa menyimpan berkas asli."}',
+              value: _analyzePhoto,
+              onChanged: _busy ? null : (value) =>
+                  setState(() => _analyzePhoto = value),
+            ),
             const SizedBox(height: 18),
           ],
           const Text('Berbagi dengan warga',
@@ -1682,8 +1672,8 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
             const SizedBox(height: 15),
             Semantics(
               liveRegion: true,
-              child: const Text(
-                'AI sedang menganalisis deskripsi laporan...',
+              child: Text(
+                _analyzePhoto ? 'Menilai laporan dan memeriksa foto…' : 'Menilai risiko laporan…',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
