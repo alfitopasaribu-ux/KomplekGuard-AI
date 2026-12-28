@@ -469,6 +469,31 @@ void main() {
     }, respond: (_) => pending.future);
   });
 
+  testWidgets('drafting preserves the resident title and displays the proposal', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(390, 844));
+    final draft = Completer<http.Response>();
+    await _withApi(tester, (_) async {
+      const geo = MethodChannel('flutter.baseflow.com/geolocator');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(geo, (call) async => 0);
+      addTearDown(() => messenger.setMockMethodCallHandler(geo, null));
+      await _screen(tester, const CreateAlertScreen());
+      await tester.enterText(find.byKey(const Key('create_title')), 'Pembakaran sampah');
+      await tester.enterText(find.byKey(const Key('create_description')), 'api kecil');
+      await _tap(tester, 'create_ai_draft');
+      expect(find.text('Merapikan deskripsi...'), findsOneWidget);
+      draft.complete(_json({'success': true, 'data': {
+        'title': 'Api kecil', 'description': 'Api kecil.',
+      }}));
+      await _frames(tester);
+      expect(find.text('Pembakaran sampah'), findsOneWidget);
+      expect(find.text('Api kecil.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, respond: (r) async => r.url.path.endsWith('/voice-alert-draft')
+        ? await draft.future : _json({'success': true, 'data': []}));
+  });
+
   testWidgets('new incident shares only choices made at confirmation', (tester) async {
     SharedPreferences.setMockInitialValues(_session());
     _viewport(tester, const Size(390, 844));
@@ -605,6 +630,28 @@ void main() {
         'riskReason': 'Dahan dapat menimpa pengguna jalan.',
         'recommendedAction': 'Hindari lokasi dan hubungi petugas.',
         'photoReview': {'origin': 'INDIKASI', 'match': 'BERBEDA'},
+      }],
+    }}));
+  });
+
+  testWidgets('limited text evidence is provisional without implying a photo', (tester) async {
+    SharedPreferences.setMockInitialValues(_session());
+    _viewport(tester, const Size(320, 720));
+    await _withApi(tester, (_) async {
+      await _screen(tester, const AlertDetailScreen(alertId: 'test-alert'), textScale: 1.2);
+      expect(find.text('Risiko sementara: Sedang'), findsOneWidget);
+      expect(find.text('Urgensi penanganan: Perlu segera diperiksa'), findsOneWidget);
+      expect(find.textContaining('Skala api'), findsOneWidget);
+      expect(find.text('Pemeriksaan Foto'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, respond: (_) => _json({'success': true, 'data': {
+      ..._alert(title: 'Pembakaran sampah'),
+      'photoUrl': null,
+      'aiSummaries': [{
+        'riskLevel': 'SEDANG', 'urgency': 'SEGERA', 'provisional': true,
+        'summary': 'Pelapor melihat orang membakar sampah.',
+        'riskReason': 'Skala api belum diketahui.',
+        'recommendedAction': 'Jaga jarak dan beri tahu petugas.',
       }],
     }}));
   });

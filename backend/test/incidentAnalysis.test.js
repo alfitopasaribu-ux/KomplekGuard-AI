@@ -276,5 +276,151 @@ test('a past unrelated incident does not dismiss an independent visual danger',a
   assert.equal(result.riskLevel,'TINGGI');
   assert.equal(result.urgency,'SEGERA');
   assert.equal(visualResult('{"match":"SESUAI","signal":"TIDAK_JELAS"}').match,'BELUM_JELAS');
+});
+
+test('an inconsistent low emergency estimate is never presented as reassuring', () => {
   assert.equal(raw({riskLevel:'RENDAH',urgency:'DARURAT'},theft).riskLevel,'TINGGI');
+});
+
+test('urgent intervention alone does not recategorize the reported impact', () => {
+  const a = raw({riskLevel:'SEDANG',urgency:'DARURAT'},theft);
+  assert.equal(a.riskLevel,'SEDANG');
+  assert.equal(a.urgency,'DARURAT');
+  assert.equal(a.provisional,true);
+  assert.match(a.recommendedAction,/tanpa menunggu verifikasi/);
+});
+
+const { formatDraft } = require('../src/utils/incidentDraft');
+const { readContext } = require('../src/utils/incidentContext');
+const contextFixture = description => ({
+  category:{name:'Kebakaran'}, title:'Laporan warga', description,
+});
+const potential = {
+  basis:'POTENSI', threat:'BELUM_JELAS', riskLevel:'SEDANG', urgency:'SEGERA',
+  summary:'Pelapor melihat seseorang membakar sampah.',
+  riskReason:'Skala dan jarak api terhadap rumah belum diketahui.',
+};
+test('editing a draft keeps every qualification and never invents a risk', () => {
+  const text = 'belum ada tanda api menjalar';
+  const faithful = formatDraft(text,{title:'Api menjalar',description:'Belum ada tanda api menjalar.'});
+  assert.equal(faithful.title,'Laporan warga');
+  assert.equal(faithful.description,'Belum ada tanda api menjalar.');
+  for(const description of ['Api menjalar.',text+'. Rumah dapat terbakar.', 'Belum ada tanda api tidak menjalar.',null]) {
+    const d=formatDraft(text,{description, riskLevel:'KRITIS',recommendedAction:'contoh'});
+    assert.equal(d.description,text);
+    assert.equal(d.riskLevel,undefined);
+    assert.equal(d.recommendedAction,undefined);
+  }
+  assert.equal(formatDraft('saya melihat orang membakar sampah',{title:'Kebakaran besar'}).title,'Laporan warga');
+});
+test('no photo: a possible consequence with limited evidence is pending prompt review', async()=>{
+  const input=contextFixture('Warga melihat seseorang sedang membakar sampah.');
+  const result=await assess(input,{},async(_p,t)=>{
+    assert.equal(JSON.parse(t).deskripsi,input.description);
+    return model(potential);
+  });
+  assert.equal(result.provisional,true);
+  assert.equal(result.riskLevel,'SEDANG');
+  assert.equal(result.urgency,'SEGERA');
+  assert.equal(result.photoReview,null);
+  assert.match(result.riskReason,/memastikan skala/);
+  assert.equal(withAssessment({rawAiResponse:JSON.stringify({analysisVersion:4,...result})}).provisional,true);
+});
+for(const [description,level] of [
+  ['Belum ada tanda api menjalar ke pagar.','SEDANG'],
+  ['Warga khawatir api menjalar ke rumah.','SEDANG'],
+  ['Tidak ada yang melihat api berkobar.','SEDANG'],
+  ['Api tidak menjalar atau membesar.','SEDANG'],
+  ['Belum diketahui apakah ada orang terjebak.','SEDANG'],
+  ['Saya terjebak kemacetan di jalan.','SEDANG'],
+  ['Latihan evakuasi. Api menjalar ke pagar.','SEDANG'],
+  ['Api sudah padam, sekarang api menjalar kembali ke pagar.','TINGGI'],
+  ['Tadi api menjalar ke rumah tapi kini sudah padam.','SEDANG'],
+  ['Api sempat padam, tetapi apinya mulai merambat ke rumah.','TINGGI'],
+  ['Tidak ada korban, namun api makin membesar.','TINGGI'],
+  ['Api menjalar, saya sudah aman.','TINGGI'],
+  ['Api mulai menjalar dan belum ada laporan korban.','TINGGI'],
+  ['Seseorang memakai pisau untuk memotong rumput.','SEDANG'],
+  ['Seseorang mengancam warga dengan pisau.','TINGGI'],
+  ['Penghuni masih terjebak meskipun api sudah padam.','KRITIS'],
+  ['Api sudah padam tapi ada anak terjebak di dalam rumah.','KRITIS'],
+  ['Belum ada korban dan api menjalar ke rumah.','TINGGI'],
+]) {
+  test('context guard with a deliberately weak estimate — '+description,()=>{
+    const r=raw({ ...potential, summary:'Kondisi masih perlu diperiksa.' },contextFixture(description));
+    assert.equal(r.riskLevel,level);
+    assert.equal(r.urgency,level==='SEDANG'?'SEGERA':'DARURAT');
+    if(level!=='SEDANG') assert.doesNotMatch(r.riskReason,/Skala dan jarak/);
+  });
+}
+test('independent evidence of a severe hazard wins over a possible local impact',async()=>{
+  const input=contextFixture('Ada orang membakar sampah.');
+  const r=await combined({signal:'API_DAN_ASAP',match:'SESUAI'},potential,input);
+  assert.equal(r.riskLevel,'TINGGI');
+  assert.equal(r.urgency,'DARURAT');
+  assert.match(r.riskReason,/asap/);
+  assert.equal(r.provisional,true);
+  const other=await combined({signal:'KOMPOR',match:'BERBEDA'},potential,input);
+  assert.equal(other.riskLevel,'SEDANG');
+  assert.equal(other.urgency,'SEGERA');
+  assert.match(other.summary,/berbeda/);
+});
+test('negative and resolved statements alone cannot hide ongoing hazards',async()=>{
+  assert.equal(readContext(reportInput(contextFixture('Api belum padam.'))).ended,false);
+  assert.equal(readContext(reportInput(contextFixture('Api sudah padam namun kembali menyala.'))).ended,false);
+  const past=await combined({signal:'API_DAN_ASAP',match:'SESUAI'},
+    {...lowText,threat:'TERKENDALI',basis:'BERAKHIR'},contextFixture('Api sempat berkobar, sekarang sudah padam.'));
+  assert.equal(past.riskLevel,'RENDAH');
+  const active=await combined({signal:'TIDAK_JELAS',match:'BELUM_JELAS'},
+    {...lowText,threat:'TERKENDALI',basis:'BERAKHIR'},contextFixture('Api sudah padam, kini api menjalar ke rumah.'));
+  assert.equal(active.riskLevel,'TINGGI');
+  assert.equal(active.urgency,'DARURAT');
+});
+test('a category does not escalate normal activity or override direct harm',()=>{
+  const gardening=raw({...lowText,basis:'LANGSUNG'},contextFixture('Warga menggunakan pisau untuk memotong rumput.'));
+  assert.equal(gardening.riskLevel,'RENDAH');
+  assert.equal(gardening.urgency,'PANTAU');
+  const serious=raw({...potential,threat:'BAHAYA_LANGSUNG'},contextFixture('Kabel listrik jatuh di tengah jalan.'));
+  assert.equal(serious.riskLevel,'TINGGI');
+  assert.equal(serious.urgency,'DARURAT');
+});
+test('a routine activity can be low and provisional when context is limited',()=>{
+  const r = raw({...lowText, basis:'TERBATAS',threat:'LAINNYA'},
+    contextFixture('Ada orang memotong rumput dengan pisau di kebun. Tidak ada ancaman atau korban.'));
+  assert.equal(r.riskLevel,'RENDAH');
+  assert.equal(r.urgency,'PANTAU');
+  assert.equal(r.provisional,true);
+});
+test('possible spread never supplies a distance or cancels other severe evidence',()=>{
+  const input=contextFixture('Ada orang membakar sampah. Belum ada tanda api menjalar ke pagar.');
+  const r=raw({...potential,riskReason:'Sampah terbakar di dekat pagar.'},input);
+  assert.doesNotMatch(r.riskReason,/dekat pagar/);
+  const high=raw({...potential,riskLevel:'TINGGI',urgency:'SEGERA'},input);
+  assert.equal(high.riskLevel,'TINGGI');
+  const life=raw({...potential,threat:'JIWA',riskLevel:'KRITIS',urgency:'DARURAT'},input);
+  assert.equal(life.riskLevel,'KRITIS');
+});
+test('a short service outage retries text once, rate limiting and timeouts do not loop',async()=>{
+  for (const status of [502,503,504,429,401,undefined]) {
+    let calls=0;
+    const run = assess(theft,{},async()=>{
+      if (++calls===1) throw Object.assign(new Error('failed'),{response:{status}});
+      return model(lowText);
+    });
+    if ([502,503,504].includes(status)) {
+      assert.equal((await run).riskLevel,'RENDAH');
+      assert.equal(calls,2);
+    } else {
+      await assert.rejects(run,/failed/);
+      assert.equal(calls,1);
+    }
+  }
+});
+test('a generic incident heading leaves room for the more specific description',()=>{
+  const wording=contextFixture('Warga melihat seseorang sedang membakar sampah.');
+  for(const title of ['Kebakaran','Kebakaran Terjadi','Laporan Pembakaran Sampah']) {
+    const r=raw(potential,{...wording,title});
+    assert.equal(r.riskLevel,'SEDANG');
+    assert.equal(r.provisional,true);
+  }
 });
