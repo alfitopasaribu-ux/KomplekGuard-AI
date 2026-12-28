@@ -419,6 +419,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       _latestAi?['riskLevel']?.toString() ?? _alert?['riskLevel']?.toString();
 
   bool get _provisionalRisk {
+    if (_latestAi?['provisional'] == true) return true;
     final review = _latestAi?['photoReview'];
     return review is Map && review['provisional'] == true;
   }

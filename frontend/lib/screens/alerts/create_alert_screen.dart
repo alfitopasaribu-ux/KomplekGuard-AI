@@ -596,10 +596,10 @@ class _CreateAlertScreenState extends State<CreateAlertScreen> {
       if (res['success'] == true && res['data'] is Map) {
         final data = res['data'] as Map;
         setState(() {
-          if (data['title'] != null) {
+          if (_titleCtrl.text.trim().isEmpty && data['title'] != null) {
             _titleCtrl.text = data['title'].toString();
           }
-          if (data['description'] != null) {
+          if (_descCtrl.text.trim() == transcript && data['description'] != null) {
             _descCtrl.text = data['description'].toString();
           }
         });

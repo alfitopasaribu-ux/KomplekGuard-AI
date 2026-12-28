@@ -1,5 +1,6 @@
 // Intentionally left blank. User will fill in implementation.
 const prisma = require('../config/database');
+const { draftPrompt, formatDraft } = require('../utils/incidentDraft');
 const { sendSuccess, sendError } = require('../utils/response');
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -326,66 +327,21 @@ const createVoiceAlertDraft = async (req, res) => {
   try {
     const { transcript } = req.body;
 
-    if (!transcript) {
-      return sendError(res, 'Transcript suara wajib diisi', 400);
+    if (typeof transcript !== 'string' || !transcript.trim()) {
+      return sendError(res, 'Transkrip atau deskripsi wajib diisi', 400);
     }
 
-    const prompt = `
-Kamu adalah AI Emergency Assistant untuk aplikasi KomplekGuard AI.
-
-Tugasmu mengubah laporan suara warga menjadi draft alert yang jelas.
-
-Input suara warga:
-"${transcript}"
-
-Balas hanya JSON valid:
-{
-  "title": "...",
-  "description": "...",
-  "categorySuggestion": "...",
-  "riskLevel": "RENDAH|SEDANG|TINGGI|KRITIS",
-  "recommendedAction": "...",
-  "panicReductionMessage": "..."
-}
-
-Aturan:
-- Bahasa Indonesia.
-- Jangan membuat fakta palsu.
-- Jika laporan mengandung gas, api, kekerasan, pencurian, medis darurat, anak hilang, atau banjir, naikkan risiko.
-- Buat judul pendek dan jelas.
-- Buat deskripsi lebih rapi dari ucapan warga.
-- Panic reduction message harus menenangkan.
-`;
-
     const aiText = await callGroq([
-      {
-        role: 'system',
-        content:
-          'Kamu mengubah laporan suara warga menjadi draft alert. Jawab hanya JSON valid.',
-      },
-      {
-        role: 'user',
-        content: prompt,
-      },
-    ]);
-
-    const parsed = safeJsonParse(aiText);
-
+      { role: 'system', content: draftPrompt },
+      { role: 'user', content: JSON.stringify({ transcript }) },
+    ], 0);
+    const fields = formatDraft(transcript, safeJsonParse(aiText));
     const draft = await prisma.voiceAlertDraft.create({
       data: {
         userId: req.user.id,
         transcript,
-        title: parsed?.title || 'Laporan Warga',
-        description: parsed?.description || transcript,
-        categorySuggestion: parsed?.categorySuggestion || null,
-        riskLevel: parsed?.riskLevel || 'SEDANG',
-        recommendedAction:
-          parsed?.recommendedAction ||
-          'Tetap tenang, jauhi sumber bahaya, dan minta bantuan warga sekitar.',
-        panicReductionMessage:
-          parsed?.panicReductionMessage ||
-          'Alert kamu sedang diproses. Tetap tenang dan berada di tempat aman.',
-        rawAiResponse: aiText,
+        ...fields,
+        rawAiResponse: JSON.stringify(fields),
       },
     });
 

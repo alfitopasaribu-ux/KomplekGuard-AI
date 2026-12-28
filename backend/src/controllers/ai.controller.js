@@ -17,7 +17,7 @@ async function analyzeOnce(alert, options) {
     await tx.aIIncidentSummary.create({
       data: {
         alertId: alert.id, summary, riskLevel, recommendedAction,
-        rawAiResponse: JSON.stringify({ analysisVersion: 3, ...result }),
+        rawAiResponse: JSON.stringify({ analysisVersion: 4, ...result }),
       },
     });
     return result;
