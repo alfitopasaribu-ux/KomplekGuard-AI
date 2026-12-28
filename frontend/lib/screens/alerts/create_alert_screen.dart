@@ -1,3 +1,5 @@
+// ignore_for_file: prefer_const_constructors, sort_child_properties_last
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
