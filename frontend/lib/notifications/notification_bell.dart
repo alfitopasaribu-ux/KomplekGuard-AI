@@ -17,6 +17,7 @@ class _NotificationBellState extends State<NotificationBell> {
   final _revision = ValueNotifier(0);
   List<Map<String, dynamic>> _items = [];
   Timer? _timer;
+  bool _hasSnapshot = false;
   String _key = '', _user = '', _info = '';
   String _endpoint = '';
   DateTime? _confirmed;
@@ -82,7 +83,10 @@ class _NotificationBellState extends State<NotificationBell> {
     try {
       final data = await inbox();
       if (!mounted) return;
+      final previous = _items.map((item) => item['id']).toSet();
+      final sameAccount = _hasSnapshot && _user == data['userId'];
       _items = List<Map<String, dynamic>>.from(data['items'] as List);
+      _hasSnapshot = true;
       _key = data['publicKey'] ?? '';
       if (_user != data['userId']) {
         _active = false;
@@ -94,6 +98,24 @@ class _NotificationBellState extends State<NotificationBell> {
       final state = await devicePush('status', _key, _user);
       if (!mounted) return;
       await _bind(state, force: force);
+      if (mounted && sameAccount && !_active && ModalRoute.of(context)?.isCurrent == true) {
+        // A failed Web Push registration must not silence the open dashboard.
+        final fresh = _items.where((n) => n['type'] == 'ALERT_NEW' &&
+            n['isRead'] == false && !previous.contains(n['id'])).toList();
+        if (fresh.isNotEmpty) {
+          final account = _user;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            persist: false,
+            duration: const Duration(seconds: 7),
+            content: Text(fresh.length == 1
+                ? 'Ada laporan baru. Periksa status verifikasinya.'
+                : 'Ada ${fresh.length} laporan baru. Periksa status verifikasinya.'),
+            action: SnackBarAction(label: 'Lihat', onPressed: () {
+              if (mounted && _user == account) _show();
+            }),
+          ));
+        }
+      }
     } catch (_) {
       _active = false;
       _info = 'Notifikasi belum dapat dimuat. Silakan coba lagi.';
